@@ -1,0 +1,13 @@
+{
+  "name": "cc-plugin-antigravity",
+  "version": "0.1.0",
+  "description": "Antigravity plugin to invoke Claude Code CLI for code review, adversarial review, and task delegation.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=18.18.0"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "name": "claude",
+  "version": "0.1.0",
+  "description": "Use Claude Code from Antigravity for code reviews, adversarial reviews, and task delegation.",
+  "logo": "assets/logo.svg",
+  "repository": "https://github.com/Ducquangbill/cc-plugin-antigravity"
+}

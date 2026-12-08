@@ -1,0 +1,309 @@
+#!/usr/bin/env node
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "./lib/args.mjs";
+import { checkClaudeSetup, runClaude } from "./lib/claude.mjs";
+import { collectReviewContext } from "./lib/git.mjs";
+import {
+  cancelJob,
+  createJobId,
+  findLatestJob,
+  listJobs,
+  loadConfig,
+  loadJob,
+  saveConfig,
+  saveJob,
+  spawnBackgroundWorker,
+} from "./lib/jobs.mjs";
+import { renderJobResult, renderSetup, renderStatusList } from "./lib/render.mjs";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PLUGIN_ROOT = path.resolve(__dirname, "..");
+
+function readPluginFile(relPath) {
+  return fs.readFileSync(path.join(PLUGIN_ROOT, relPath), "utf8");
+}
+
+function buildReviewPrompt(kind, ctx, focusText) {
+  const template =
+    kind === "adversarial-review"
+      ? readPluginFile("prompts/adversarial-review.md")
+      : readPluginFile("prompts/review.md");
+
+  const sections = [
+    template.trim(),
+    "",
+    `## Target: ${ctx.targetLabel}`,
+    ctx.stat ? `### Changed files\n\`\`\`\n${ctx.stat}\n\`\`\`` : "",
+    ctx.untracked.length > 0 ? `### Untracked files\n${ctx.untracked.map((f) => `- ${f}`).join("\n")}` : "",
+    ctx.diff ? `### Diff\n\`\`\`diff\n${ctx.diff}\n\`\`\`` : "",
+    focusText ? `## Specific focus requested by user\n${focusText}` : "",
+  ].filter(Boolean);
+
+  return sections.join("\n\n");
+}
+
+async function executeJob(cwd, job) {
+  job.status = "running";
+  job.pid = process.pid;
+  job.startedAt = new Date().toISOString();
+  saveJob(cwd, job);
+
+  const started = Date.now();
+  try {
+    const res = await runClaude({
+      prompt: job.prompt,
+      cwd: job.cwd,
+      model: job.model,
+      effort: job.effort,
+      permissionMode: job.permissionMode,
+      disallowedTools: job.disallowedTools,
+      jsonSchema: job.jsonSchema,
+      resume: job.resume,
+      maxBudgetUsd: job.maxBudgetUsd,
+    });
+
+    // Re-read in case job was cancelled while running
+    const latest = loadJob(cwd, job.id);
+    if (latest?.status === "cancelled") {
+      return latest;
+    }
+
+    job.status = res.ok ? "completed" : "failed";
+    job.result = res.result;
+    job.structuredOutput = res.structuredOutput;
+    job.sessionId = res.sessionId || job.resume || null;
+    job.error = res.error;
+    job.costUsd = res.costUsd ?? null;
+    job.durationMs = res.durationMs ?? Date.now() - started;
+    job.finishedAt = new Date().toISOString();
+    saveJob(cwd, job);
+    return job;
+  } catch (err) {
+    job.status = "failed";
+    job.error = err.message;
+    job.durationMs = Date.now() - started;
+    job.finishedAt = new Date().toISOString();
+    saveJob(cwd, job);
+    return job;
+  }
+}
+
+async function startOrRunJob(cwd, job, background, asJson) {
+  saveJob(cwd, job);
+  if (background) {
+    const pid = spawnBackgroundWorker(__filename, cwd, job.id);
+    job.pid = pid;
+    job.status = "running";
+    saveJob(cwd, job);
+    if (asJson) {
+      console.log(JSON.stringify({ id: job.id, status: job.status, pid }, null, 2));
+    } else {
+      console.log(`Started background job ${job.id} (${job.kind}).`);
+      console.log(`Check progress: /claude status`);
+      console.log(`Fetch result:   /claude result ${job.id}`);
+      console.log(`Cancel job:     /claude cancel ${job.id}`);
+    }
+    return 0;
+  }
+
+  const finished = await executeJob(cwd, job);
+  if (asJson) {
+    console.log(JSON.stringify(finished, null, 2));
+  } else {
+    console.log(renderJobResult(finished));
+  }
+  return finished.status === "completed" ? 0 : 1;
+}
+
+function printHelp() {
+  console.log(`claude-companion — Invoke Claude Code from Antigravity
+
+Usage:
+  node scripts/claude-companion.mjs <command> [options]
+
+Commands:
+  setup [--enable-review-gate | --disable-review-gate]
+                                       Check claude CLI/auth and configure Stop review gate
+  review [--base <ref>] [--background] Read-only code review of current changes
+  adversarial-review [--base <ref>] [--background] [focus...]
+                                       Steerable challenge review of design & risks
+  rescue [--resume [id]] [--fresh] [--readonly] [--background] <task...>
+                                       Delegate investigation or fix to Claude Code
+  status                               List active and recent Claude jobs
+  result [job-id]                      Show output and resume command for a job
+  cancel [job-id]                      Cancel a running background job
+
+Common options:
+  --model <model>                      Model alias or full name (e.g. sonnet, opus)
+  --effort <level>                     low | medium | high | xhigh | max
+  --permission-mode <mode>             plan | acceptEdits | auto | dontAsk | manual
+  --max-budget-usd <amount>            Cap spend for this run
+  --background | --wait                Run detached in background or wait (default)
+  --cwd <path>                         Working directory (default: current directory)
+  --json                               Emit raw JSON output`);
+}
+
+async function main() {
+  const { command, flags, positional } = parseArgs(process.argv.slice(2));
+  const cwd = path.resolve(flags.cwd || process.cwd());
+
+  if (command === "help" || flags.help) {
+    printHelp();
+    return 0;
+  }
+
+  if (command === "__worker") {
+    const jobId = positional[0];
+    if (!jobId) throw new Error("Missing job ID for worker");
+    const job = loadJob(cwd, jobId);
+    if (!job) throw new Error(`Job not found: ${jobId}`);
+    await executeJob(cwd, job);
+    return 0;
+  }
+
+  if (command === "setup") {
+    if (flags.enableReviewGate && flags.disableReviewGate) {
+      throw new Error("Cannot pass both --enable-review-gate and --disable-review-gate");
+    }
+    if (flags.enableReviewGate) {
+      saveConfig(cwd, { stopReviewGate: true });
+    } else if (flags.disableReviewGate) {
+      saveConfig(cwd, { stopReviewGate: false });
+    }
+    const config = loadConfig(cwd);
+    const info = { ...checkClaudeSetup(cwd), stopReviewGate: config.stopReviewGate };
+    if (flags.json) {
+      console.log(JSON.stringify(info, null, 2));
+    } else {
+      console.log(renderSetup(info));
+    }
+    return info.installed && info.authenticated ? 0 : 1;
+  }
+
+  if (command === "status") {
+    const jobs = listJobs(cwd);
+    if (flags.json) {
+      console.log(JSON.stringify(jobs, null, 2));
+    } else {
+      console.log(renderStatusList(jobs));
+    }
+    return 0;
+  }
+
+  if (command === "result") {
+    const jobId = positional[0];
+    const job = jobId
+      ? loadJob(cwd, jobId)
+      : findLatestJob(cwd, (j) => j.status === "completed" || j.status === "failed") || findLatestJob(cwd);
+    if (!job) {
+      console.error(jobId ? `Job not found: ${jobId}` : "No Claude jobs found for this workspace.");
+      return 1;
+    }
+    if (flags.json) {
+      console.log(JSON.stringify(job, null, 2));
+    } else {
+      console.log(renderJobResult(job));
+    }
+    return job.status === "failed" ? 1 : 0;
+  }
+
+  if (command === "cancel") {
+    const res = cancelJob(cwd, positional[0]);
+    if (flags.json) {
+      console.log(JSON.stringify(res, null, 2));
+    } else if (res.ok) {
+      console.log(`Cancelled job ${res.job.id}.`);
+    } else {
+      console.error(res.message);
+    }
+    return res.ok ? 0 : 1;
+  }
+
+  if (command === "review" || command === "adversarial-review") {
+    if (command === "review" && positional.length > 0) {
+      throw new Error(
+        "Standard `review` does not take custom focus text. Use `adversarial-review` to steer focus.",
+      );
+    }
+    const ctx = collectReviewContext(cwd, { base: flags.base });
+    if (!ctx.hasChanges) {
+      console.log(`No changes to review (${ctx.targetLabel}).`);
+      return 0;
+    }
+
+    const focusText = positional.join(" ").trim();
+    const schema = JSON.parse(readPluginFile("schemas/review-output.schema.json"));
+    const job = {
+      id: createJobId(command === "review" ? "rev" : "adv"),
+      kind: command,
+      status: "queued",
+      cwd: ctx.root,
+      target: ctx.targetLabel,
+      model: flags.model || null,
+      effort: flags.effort || null,
+      permissionMode: "plan",
+      disallowedTools: ["Edit", "Write", "NotebookEdit"],
+      jsonSchema: schema,
+      maxBudgetUsd: flags.maxBudgetUsd || null,
+      prompt: buildReviewPrompt(command, ctx, focusText),
+      createdAt: new Date().toISOString(),
+    };
+
+    return startOrRunJob(cwd, job, Boolean(flags.background && !flags.wait), Boolean(flags.json));
+  }
+
+  if (command === "rescue") {
+    const task = positional.join(" ").trim();
+    if (!task) {
+      throw new Error("Missing task description. Usage: rescue [options] <task>");
+    }
+
+    let resumeId = null;
+    if (flags.resume && !flags.fresh) {
+      if (typeof flags.resume === "string") {
+        resumeId = flags.resume;
+      } else {
+        const prev = findLatestJob(cwd, (j) => j.kind === "rescue" && j.sessionId);
+        if (!prev) {
+          throw new Error("No previous rescue session found to resume. Omit --resume or pass --fresh.");
+        }
+        resumeId = prev.sessionId;
+      }
+    }
+
+    const permissionMode = flags.readonly ? "plan" : flags.permissionMode || "acceptEdits";
+    const disallowedTools = flags.readonly ? ["Edit", "Write", "NotebookEdit"] : [];
+
+    const job = {
+      id: createJobId("rsc"),
+      kind: "rescue",
+      status: "queued",
+      cwd,
+      target: task.slice(0, 120),
+      model: flags.model || null,
+      effort: flags.effort || null,
+      permissionMode,
+      disallowedTools,
+      resume: resumeId,
+      maxBudgetUsd: flags.maxBudgetUsd || null,
+      prompt: task,
+      createdAt: new Date().toISOString(),
+    };
+
+    return startOrRunJob(cwd, job, Boolean(flags.background && !flags.wait), Boolean(flags.json));
+  }
+
+  throw new Error(`Unknown command: ${command}. Run with --help for usage.`);
+}
+
+main()
+  .then((code) => {
+    process.exitCode = code;
+  })
+  .catch((err) => {
+    console.error(`Error: ${err.message}`);
+    process.exitCode = 1;
+  });
