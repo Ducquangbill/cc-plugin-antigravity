@@ -164,6 +164,9 @@ export function buildClaudeArgs({
   resume,
   maxBudgetUsd,
   maxTurns,
+  strictMcpConfig,
+  disableSlashCommands,
+  excludeDynamicSystemPromptSections,
 } = {}) {
   const args = ["-p", "--output-format", "json"];
 
@@ -204,6 +207,15 @@ export function buildClaudeArgs({
   }
   if (maxTurns !== undefined && maxTurns !== null && maxTurns !== "") {
     args.push("--max-turns", validateMaxTurns(maxTurns));
+  }
+  if (strictMcpConfig) {
+    args.push("--strict-mcp-config");
+  }
+  if (disableSlashCommands) {
+    args.push("--disable-slash-commands");
+  }
+  if (excludeDynamicSystemPromptSections) {
+    args.push("--exclude-dynamic-system-prompt-sections");
   }
 
   return args;
