@@ -12,6 +12,8 @@ const VALUE_FLAGS = new Set([
   "--cwd",
   "--max-budget-usd",
   "--max-turns",
+  "--gate-model",
+  "--gate-max-budget-usd",
   "--allowedTools",
   "--allowed-tools",
 ]);
@@ -71,8 +73,8 @@ export function validateAllowedTools(value) {
 }
 
 function validateValueFlag(flag, val) {
-  if (flag === "--model") return validateModel(val);
-  if (flag === "--max-budget-usd") return validateMaxBudgetUsd(val);
+  if (flag === "--model" || flag === "--gate-model") return validateModel(val);
+  if (flag === "--max-budget-usd" || flag === "--gate-max-budget-usd") return validateMaxBudgetUsd(val);
   if (flag === "--max-turns") return validateMaxTurns(val);
   if (flag === "--allowedTools" || flag === "--allowed-tools") return validateAllowedTools(val);
   return val;

@@ -1,10 +1,11 @@
 #!/usr/bin/env node
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runClaude } from "./lib/claude.mjs";
 import { collectReviewContext } from "./lib/git.mjs";
-import { loadConfig } from "./lib/jobs.mjs";
+import { loadConfig, saveConfig } from "./lib/jobs.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = path.resolve(__dirname, "..");
@@ -19,19 +20,28 @@ function emit(payload) {
   process.stdout.write(`${JSON.stringify(payload)}\n`);
 }
 
-export function parseGateResponse(rawText) {
-  const text = String(rawText || "").trim();
-  if (!text) return { block: false, reason: null };
+function computeDiffHash(ctx) {
+  const payload = `${ctx.stat}\n---\n${ctx.diff}\n---\n${ctx.untracked.join("\n")}`;
+  return crypto.createHash("sha256").update(payload).digest("hex");
+}
 
-  const firstLine = text.split(/\r?\n/, 1)[0].trim();
-  if (firstLine.startsWith("BLOCK:")) {
-    const detail = firstLine.slice("BLOCK:".length).trim() || text;
+export function parseGateResponse(structuredOutput) {
+  if (!structuredOutput || typeof structuredOutput !== "object") {
+    return { valid: false, block: false, reason: null };
+  }
+  const { decision, reason } = structuredOutput;
+  if (decision !== "allow" && decision !== "block") {
+    return { valid: false, block: false, reason: null };
+  }
+  if (decision === "block") {
+    const detail = String(reason || "").trim() || "Review issues found.";
     return {
+      valid: true,
       block: true,
       reason: `Claude review gate blocked stop — fix these issues first: ${detail}`,
     };
   }
-  return { block: false, reason: null };
+  return { valid: true, block: false, reason: null };
 }
 
 async function main() {
@@ -44,12 +54,19 @@ async function main() {
     return;
   }
 
-  // Only gate normal turn completions, and never loop on an active Stop continuation.
+  if (input.fullyIdle === false) {
+    emit({});
+    return;
+  }
   if (input.continuationActive === true) {
     emit({});
     return;
   }
-  if (input.terminationReason && input.terminationReason !== "NO_TOOL_CALL") {
+  if (Boolean(input.rootConversationId) && input.rootConversationId !== input.conversationId) {
+    emit({});
+    return;
+  }
+  if (input.terminationReason !== "NO_TOOL_CALL") {
     emit({});
     return;
   }
@@ -67,11 +84,21 @@ async function main() {
     return;
   }
 
+  const diffHash = computeDiffHash(ctx);
+  if (diffHash === config.lastReviewedDiffHash) {
+    emit({});
+    return;
+  }
+
   const template = fs.readFileSync(path.join(PLUGIN_ROOT, "prompts", "stop-review-gate.md"), "utf8").trim();
+  const stopGateSchema = JSON.parse(
+    fs.readFileSync(path.join(PLUGIN_ROOT, "schemas", "stop-review-gate.schema.json"), "utf8"),
+  );
   const sections = [
     template,
     input.lastUserInput ? `## User request\n${input.lastUserInput}` : "",
     ctx.stat ? `## Changed files\n\`\`\`\n${ctx.stat}\n\`\`\`` : "",
+    ctx.untracked.length > 0 ? `## Untracked files\n${ctx.untracked.map((f) => `- ${f}`).join("\n")}` : "",
     ctx.diff ? `## Diff\n\`\`\`diff\n${ctx.diff}\n\`\`\`` : "",
   ].filter(Boolean);
 
@@ -80,17 +107,32 @@ async function main() {
       prompt: sections.join("\n\n"),
       cwd: ctx.root,
       permissionMode: "plan",
-      disallowedTools: ["Edit", "Write", "NotebookEdit"],
+      disallowedTools: ["Bash", "Edit", "Write", "NotebookEdit"],
+      strictMcpConfig: true,
+      disableSlashCommands: true,
+      excludeDynamicSystemPromptSections: true,
+      noSessionPersistence: true,
+      maxTurns: 4,
+      maxBudgetUsd: config.gateMaxBudgetUsd ?? 0.25,
+      model: config.gateModel || null,
+      jsonSchema: stopGateSchema,
+      timeoutMs: Number(process.env.CLAUDE_GATE_TIMEOUT_MS) || 120_000,
     });
 
     if (!res.ok) {
-      // Fail-open on CLI/auth error so the agent is never trapped in an unbreakable stop loop.
       process.stderr.write(`claude-review-gate skipped: ${res.error}\n`);
       emit({});
       return;
     }
 
-    const parsed = parseGateResponse(res.result);
+    const parsed = parseGateResponse(res.structuredOutput);
+    if (!parsed.valid) {
+      process.stderr.write("claude-review-gate skipped: invalid structured output\n");
+      emit({});
+      return;
+    }
+
+    saveConfig(cwd, { lastReviewedDiffHash: diffHash });
     if (parsed.block) {
       emit({ decision: "continue", reason: parsed.reason });
       return;

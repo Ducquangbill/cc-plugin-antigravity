@@ -39,15 +39,21 @@ export function getStateDir(cwd) {
   return dir;
 }
 
+const DEFAULT_CONFIG = {
+  stopReviewGate: false,
+  gateModel: null,
+  gateMaxBudgetUsd: 0.25,
+};
+
 export function loadConfig(cwd) {
   const file = path.join(getStateDir(cwd), "config.json");
   if (!fs.existsSync(file)) {
-    return { stopReviewGate: false };
+    return { ...DEFAULT_CONFIG };
   }
   try {
-    return { stopReviewGate: false, ...JSON.parse(fs.readFileSync(file, "utf8")) };
+    return { ...DEFAULT_CONFIG, ...JSON.parse(fs.readFileSync(file, "utf8")) };
   } catch {
-    return { stopReviewGate: false };
+    return { ...DEFAULT_CONFIG };
   }
 }
 
