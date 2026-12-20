@@ -1,9 +1,15 @@
 #!/usr/bin/env node
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "./lib/args.mjs";
-import { checkClaudeSetup, runClaude } from "./lib/claude.mjs";
+import {
+  checkClaudeSetup,
+  getClaudeVersion,
+  runClaude,
+  supportsPermissionPromptsFlag,
+} from "./lib/claude.mjs";
 import { collectReviewContext } from "./lib/git.mjs";
 import {
   cancelJob,
@@ -55,18 +61,45 @@ async function executeJob(cwd, job, runtimeInput = {}) {
   saveJob(cwd, job);
 
   const started = Date.now();
+  const isRescue = job.kind === "rescue";
+  const onProgress = isRescue
+    ? (update) => {
+        const latest = loadJob(cwd, job.id);
+        if (!latest || latest.status === "cancelled") {
+          return;
+        }
+        if (update.progress) latest.progress = update.progress;
+        if (update.partialOutput) latest.partialOutput = update.partialOutput;
+        if (update.model) latest.model = update.model;
+        if (typeof update.costUsd === "number") latest.costUsd = update.costUsd;
+        if (update.sessionId) latest.sessionId = update.sessionId;
+        latest.updatedAt = new Date().toISOString();
+        saveJob(cwd, latest);
+      }
+    : undefined;
+
   try {
+    const claudeVersion = isRescue ? getClaudeVersion(job.cwd) : null;
+    const permissionPromptsNone = isRescue && supportsPermissionPromptsFlag(claudeVersion);
     const res = await runClaude({
       prompt: runtimeInput.prompt,
       cwd: job.cwd,
+      outputFormat: isRescue ? "stream-json" : "json",
       model: job.model,
       effort: job.effort,
       permissionMode: job.permissionMode,
       disallowedTools: job.disallowedTools,
+      allowedTools: job.allowedTools,
       jsonSchema: runtimeInput.jsonSchema,
       resume: job.resume,
+      sessionId: isRescue && !job.resume ? job.sessionId || undefined : undefined,
+      sessionName: isRescue ? job.sessionName || `agy:${job.id}` : undefined,
+      worktree: job.worktree,
+      forkSession: job.forkSession,
+      permissionPromptsNone,
       maxBudgetUsd: job.maxBudgetUsd,
       maxTurns: job.maxTurns,
+      onProgress,
       strictMcpConfig: job.strictMcpConfig,
       disableSlashCommands: job.disableSlashCommands,
       excludeDynamicSystemPromptSections: job.excludeDynamicSystemPromptSections,
@@ -81,19 +114,32 @@ async function executeJob(cwd, job, runtimeInput = {}) {
     job.status = res.ok ? "completed" : "failed";
     job.result = res.result;
     job.structuredOutput = res.structuredOutput;
-    job.sessionId = res.sessionId || job.resume || null;
+    job.sessionId = res.sessionId || job.sessionId || job.resume || null;
+    if (res.partialOutput || latest?.partialOutput) {
+      job.partialOutput = res.partialOutput || latest.partialOutput;
+    }
+    if (res.progress || latest?.progress) {
+      job.progress = res.progress || latest.progress;
+    }
+    if (res.model || latest?.model) {
+      job.model = res.model || latest.model;
+    }
     job.error = res.error;
     job.errors = res.errors ?? [];
     job.subtype = res.subtype ?? null;
     job.terminalReason = res.terminalReason ?? null;
     job.permissionDenials = res.permissionDenials ?? [];
     job.numTurns = res.numTurns ?? null;
-    job.costUsd = res.costUsd ?? null;
+    job.costUsd = typeof res.costUsd === "number" ? res.costUsd : latest?.costUsd ?? null;
     job.durationMs = res.durationMs ?? Date.now() - started;
     job.finishedAt = new Date().toISOString();
     saveJob(cwd, job);
     return job;
   } catch (err) {
+    const latest = loadJob(cwd, job.id);
+    if (latest?.status === "cancelled") {
+      return latest;
+    }
     job.status = "failed";
     job.error = err.message;
     job.durationMs = Date.now() - started;
@@ -165,6 +211,10 @@ Common options:
   --effort <level>                     low | medium | high | xhigh | max
   --permission-mode <mode>             plan | acceptEdits | auto | dontAsk | manual
   --max-budget-usd <amount>            Cap spend for this run
+  --max-turns <n>                      Cap agentic turns for this run
+  --allowedTools <tools>               Comma-separated tool allowlist (rescue)
+  --worktree                           Run rescue in an isolated git worktree
+  --fork-session                       Fork session when resuming (rescue)
   --background | --wait                Run detached in background or wait (default)
   --cwd <path>                         Working directory (default: current directory)
   --json                               Emit raw JSON output`);
@@ -340,8 +390,9 @@ async function main() {
     const permissionMode = flags.readonly ? "plan" : flags.permissionMode || "acceptEdits";
     const disallowedTools = flags.readonly ? ["Edit", "Write", "NotebookEdit"] : [];
 
+    const jobId = createJobId("rsc");
     const job = {
-      id: createJobId("rsc"),
+      id: jobId,
       kind: "rescue",
       status: "queued",
       cwd,
@@ -350,7 +401,12 @@ async function main() {
       effort: flags.effort || null,
       permissionMode,
       disallowedTools,
+      allowedTools: flags.allowedTools || null,
       resume: resumeId,
+      sessionId: resumeId || crypto.randomUUID(),
+      sessionName: `agy:${jobId}`,
+      worktree: Boolean(flags.worktree),
+      forkSession: Boolean(flags.forkSession),
       maxBudgetUsd: flags.maxBudgetUsd || null,
       maxTurns: flags.maxTurns || null,
       createdAt: new Date().toISOString(),

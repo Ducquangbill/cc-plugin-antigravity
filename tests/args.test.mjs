@@ -71,3 +71,28 @@ test("parseArgs rejects unknown flags and missing values", () => {
   assert.throws(() => parseArgs(["review", "--unknown"]), /Unknown option/);
   assert.throws(() => parseArgs(["review", "--base"]), /Missing value/);
 });
+
+test("parseArgs handles --allowedTools, --allowed-tools, --worktree, and --fork-session", () => {
+  const r1 = parseArgs([
+    "rescue",
+    "--allowedTools",
+    "Bash(npm test),Read,Edit",
+    "--worktree",
+    "--fork-session",
+    "fix",
+  ]);
+  assert.equal(r1.flags.allowedTools, "Bash(npm test),Read,Edit");
+  assert.equal(r1.flags.worktree, true);
+  assert.equal(r1.flags.forkSession, true);
+  assert.deepEqual(r1.positional, ["fix"]);
+
+  const r2 = parseArgs(["rescue", "--allowed-tools=Read,Grep", "inspect"]);
+  assert.equal(r2.flags.allowedTools, "Read,Grep");
+  assert.deepEqual(r2.positional, ["inspect"]);
+
+  assert.throws(() => parseArgs(["rescue", "--allowedTools=", "fix"]), /--allowedTools/);
+  assert.throws(() => parseArgs(["rescue", "--allowedTools", "   ", "fix"]), /--allowedTools/);
+  for (const bad of ["Read;id", "Read|cat", "Read&whoami", "Read<a", "Read>b", "Read`id`", "Read$(id)", "Read\nEdit", "Read\rEdit"]) {
+    assert.throws(() => parseArgs(["rescue", "--allowedTools", bad, "fix"]), /--allowedTools/);
+  }
+});

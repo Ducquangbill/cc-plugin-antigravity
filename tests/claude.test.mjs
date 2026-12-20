@@ -3,8 +3,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { buildClaudeArgs, parseClaudeJsonOutput, runClaude } from "../scripts/lib/claude.mjs";
-import { renderJobResult } from "../scripts/lib/render.mjs";
+import {
+  buildClaudeArgs,
+  createStreamJsonParser,
+  parseClaudeJsonOutput,
+  runClaude,
+  supportsPermissionPromptsFlag,
+} from "../scripts/lib/claude.mjs";
+import { renderJobResult, renderStatusList } from "../scripts/lib/render.mjs";
 
 const VALID_UUID = "550e8400-e29b-41d4-a716-446655440000";
 
@@ -373,4 +379,161 @@ setTimeout(() => {
     else process.env.CLAUDE_BIN = prevBin;
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("supportsPermissionPromptsFlag gates strictly at >= 2.1.259", () => {
+  assert.equal(supportsPermissionPromptsFlag("2.1.258"), false);
+  assert.equal(supportsPermissionPromptsFlag("2.1.258 (Claude Code)"), false);
+  assert.equal(supportsPermissionPromptsFlag("2.0.999"), false);
+  assert.equal(supportsPermissionPromptsFlag("1.9.999"), false);
+  assert.equal(supportsPermissionPromptsFlag("2.1.259"), true);
+  assert.equal(supportsPermissionPromptsFlag("2.1.259 (Claude Code)"), true);
+  assert.equal(supportsPermissionPromptsFlag("v2.1.353"), true);
+  assert.equal(supportsPermissionPromptsFlag("2.2.0"), true);
+  assert.equal(supportsPermissionPromptsFlag("3.0.0"), true);
+  assert.equal(supportsPermissionPromptsFlag(""), false);
+  assert.equal(supportsPermissionPromptsFlag(null), false);
+  assert.equal(supportsPermissionPromptsFlag("unknown"), false);
+});
+
+test("buildClaudeArgs supports stream-json and rescue execution control flags", () => {
+  const args = buildClaudeArgs({
+    outputFormat: "stream-json",
+    sessionId: VALID_UUID,
+    sessionName: "agy:rsc-123",
+    allowedTools: "Bash(npm test),Read",
+    worktree: true,
+    forkSession: true,
+    permissionPromptsNone: true,
+    maxTurns: 5,
+  });
+
+  assert.deepEqual(args, [
+    "-p",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--allowedTools",
+    "Bash(npm test),Read",
+    "--session-id",
+    VALID_UUID,
+    "--name",
+    "agy:rsc-123",
+    "--worktree",
+    "--fork-session",
+    "--permission-prompts",
+    "none",
+    "--max-turns",
+    "5",
+  ]);
+
+  assert.throws(() => buildClaudeArgs({ outputFormat: "xml" }), /Invalid --output-format/);
+  assert.throws(() => buildClaudeArgs({ sessionId: "not-a-uuid" }), /Invalid --session-id/);
+  assert.throws(() => buildClaudeArgs({ allowedTools: "Read;rm -rf /" }), /Invalid --allowedTools/);
+});
+
+test("createStreamJsonParser handles split NDJSON chunks, progress events, and result diagnostics", () => {
+  const updates = [];
+  const parser = createStreamJsonParser((u) => updates.push(u));
+
+  const line1 = JSON.stringify({
+    type: "system",
+    subtype: "init",
+    model: "claude-sonnet-4-5",
+    session_id: VALID_UUID,
+  });
+  const line2 = JSON.stringify({
+    type: "assistant",
+    session_id: VALID_UUID,
+    message: {
+      model: "claude-sonnet-4-5",
+      content: [
+        { type: "text", text: "Checking file.mjs" },
+        { type: "tool_use", name: "Read", input: { file_path: "file.mjs" } },
+      ],
+    },
+  });
+  const line3 = JSON.stringify({
+    type: "result",
+    is_error: false,
+    subtype: "success",
+    session_id: VALID_UUID,
+    total_cost_usd: 0.025,
+    duration_ms: 800,
+    num_turns: 3,
+    result: "All fixed.",
+    permission_denials: [],
+  });
+
+  parser.push(line1.slice(0, 15));
+  assert.equal(updates.length, 0);
+  parser.push(`${line1.slice(15)}\n${line2.slice(0, 20)}`);
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].model, "claude-sonnet-4-5");
+  assert.equal(updates[0].sessionId, VALID_UUID);
+
+  parser.push(`${line2.slice(20)}\n${line3}`);
+  parser.flush();
+
+  assert.equal(updates.length, 2);
+  assert.equal(updates[1].partialOutput, "Checking file.mjs");
+  assert.equal(updates[1].progress, "Tool: Read");
+
+  const final = parser.getResult();
+  assert.equal(final.hasResultEvent, true);
+  assert.equal(final.result, "All fixed.");
+  assert.equal(final.model, "claude-sonnet-4-5");
+  assert.equal(final.costUsd, 0.025);
+  assert.equal(final.durationMs, 800);
+  assert.equal(final.numTurns, 3);
+  assert.equal(final.sessionId, VALID_UUID);
+  assert.equal(final.subtype, "success");
+  assert.equal(final.partialOutput, "Checking file.mjs");
+
+  const noResultParser = createStreamJsonParser();
+  noResultParser.push(
+    `${JSON.stringify({
+      type: "assistant",
+      session_id: VALID_UUID,
+      message: { model: "claude-opus-4-1", content: [{ type: "text", text: "Halfway done" }] },
+    })}`,
+  );
+  noResultParser.flush();
+  const partialFinal = noResultParser.getResult();
+  assert.equal(partialFinal.hasResultEvent, false);
+  assert.equal(partialFinal.result, "Halfway done");
+  assert.equal(partialFinal.partialOutput, "Halfway done");
+  assert.equal(partialFinal.model, "claude-opus-4-1");
+  assert.equal(partialFinal.sessionId, VALID_UUID);
+});
+
+test("renderStatusList shows live progress, model, and costUsd; renderJobResult shows cancelled partialOutput", () => {
+  const status = renderStatusList([
+    {
+      id: "rsc-123",
+      kind: "rescue",
+      status: "running",
+      createdAt: "2026-12-20T18:00:00.000Z",
+      sessionId: VALID_UUID,
+      model: "claude-sonnet-4-5",
+      costUsd: 0.0123,
+      progress: "Tool: Edit",
+    },
+  ]);
+  assert.match(status, /rsc-123/);
+  assert.match(status, /running/);
+  assert.match(status, /claude-sonnet-4-5/);
+  assert.match(status, /\$0\.0123/);
+  assert.match(status, /Tool: Edit/);
+
+  const cancelled = renderJobResult({
+    id: "rsc-123",
+    kind: "rescue",
+    status: "cancelled",
+    sessionId: VALID_UUID,
+    partialOutput: "Started refactoring auth.mjs",
+  });
+  assert.match(cancelled, /cancelled/i);
+  assert.match(cancelled, /Started refactoring auth\.mjs/);
+  assert.match(cancelled, new RegExp(`Resume in Claude Code: claude --resume ${VALID_UUID}`));
 });

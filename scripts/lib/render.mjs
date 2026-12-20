@@ -72,8 +72,16 @@ export function renderJobResult(job) {
   if (job.status === "failed") {
     const errText = String(job.error || "Unknown error").replace(/^Error:\s*/i, "");
     lines.push(`Error: ${errText || "Unknown error"}`);
+  } else if (job.status === "cancelled") {
+    lines.push("Job was cancelled.");
+    if (job.partialOutput) {
+      lines.push("", "Partial output:", job.partialOutput);
+    }
   } else if (job.status === "running") {
     lines.push("Still running. Check `/claude status` or wait and run `/claude result` again.");
+    if (job.partialOutput) {
+      lines.push("", "Partial output:", job.partialOutput);
+    }
   } else if (job.structuredOutput && typeof job.structuredOutput === "object") {
     lines.push(renderReviewStructured(job.structuredOutput));
   } else {
@@ -105,6 +113,13 @@ export function renderStatusList(jobs) {
     const created = String(j.createdAt || "").slice(0, 19).replace("T", " ").padEnd(20);
     const session = j.sessionId ? j.sessionId.slice(0, 12) : "-";
     lines.push(`${id} ${kind} ${status} ${created} ${session}`);
+    const meta = [];
+    if (j.model) meta.push(`model=${j.model}`);
+    if (typeof j.costUsd === "number") meta.push(`cost=$${j.costUsd.toFixed(4)}`);
+    if (j.progress) meta.push(j.progress);
+    if (meta.length > 0) {
+      lines.push(`  ${meta.join(" | ")}`);
+    }
   }
   return lines.join("\n");
 }
