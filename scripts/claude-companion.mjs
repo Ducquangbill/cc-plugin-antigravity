@@ -149,7 +149,7 @@ Usage:
   node scripts/claude-companion.mjs <command> [options]
 
 Commands:
-  setup [--enable-review-gate | --disable-review-gate]
+  setup [--enable-review-gate | --disable-review-gate] [--gate-model <model>] [--gate-max-budget-usd <amount>]
                                        Check claude CLI/auth and configure Stop review gate
   review [--base <ref>] [--background] Read-only code review of current changes
   adversarial-review [--base <ref>] [--background] [focus...]
@@ -211,13 +211,28 @@ async function main() {
     if (flags.enableReviewGate && flags.disableReviewGate) {
       throw new Error("Cannot pass both --enable-review-gate and --disable-review-gate");
     }
+    const patch = {};
     if (flags.enableReviewGate) {
-      saveConfig(cwd, { stopReviewGate: true });
+      patch.stopReviewGate = true;
     } else if (flags.disableReviewGate) {
-      saveConfig(cwd, { stopReviewGate: false });
+      patch.stopReviewGate = false;
+    }
+    if (flags.gateModel !== undefined) {
+      patch.gateModel = flags.gateModel;
+    }
+    if (flags.gateMaxBudgetUsd !== undefined) {
+      patch.gateMaxBudgetUsd = Number(flags.gateMaxBudgetUsd);
+    }
+    if (Object.keys(patch).length > 0) {
+      saveConfig(cwd, patch);
     }
     const config = loadConfig(cwd);
-    const info = { ...checkClaudeSetup(cwd), stopReviewGate: config.stopReviewGate };
+    const info = {
+      ...checkClaudeSetup(cwd),
+      stopReviewGate: config.stopReviewGate,
+      gateModel: config.gateModel ?? null,
+      gateMaxBudgetUsd: config.gateMaxBudgetUsd ?? 0.25,
+    };
     if (flags.json) {
       console.log(JSON.stringify(info, null, 2));
     } else {

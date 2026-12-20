@@ -167,6 +167,7 @@ export function buildClaudeArgs({
   strictMcpConfig,
   disableSlashCommands,
   excludeDynamicSystemPromptSections,
+  noSessionPersistence,
 } = {}) {
   const args = ["-p", "--output-format", "json"];
 
@@ -216,6 +217,9 @@ export function buildClaudeArgs({
   }
   if (excludeDynamicSystemPromptSections) {
     args.push("--exclude-dynamic-system-prompt-sections");
+  }
+  if (noSessionPersistence) {
+    args.push("--no-session-persistence");
   }
 
   return args;
@@ -289,10 +293,32 @@ export function parseClaudeJsonOutput(stdout) {
 /**
  * Run `claude -p --output-format json` with prompt passed on stdin.
  */
-export function runClaude({ prompt, cwd, ...opts }) {
+function killChildTree(child) {
+  if (!child.pid) return null;
+  if (process.platform === "win32") {
+    spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true });
+    return null;
+  }
+  try {
+    child.kill("SIGTERM");
+  } catch {
+    return null;
+  }
+  const killTimer = setTimeout(() => {
+    try {
+      child.kill("SIGKILL");
+    } catch {
+    }
+  }, 500);
+  if (typeof killTimer.unref === "function") killTimer.unref();
+  return killTimer;
+}
+
+export function runClaude({ prompt, cwd, timeoutMs, ...opts }) {
   const bin = resolveClaudeBin();
   const args = buildClaudeArgs(opts);
   const inv = buildSpawnInvocation(bin, args);
+  const hasTimeout = typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0;
 
   return new Promise((resolve, reject) => {
     const child = spawn(inv.command, inv.args, {
@@ -303,6 +329,28 @@ export function runClaude({ prompt, cwd, ...opts }) {
     });
     let stdout = "";
     let stderr = "";
+    let timedOut = false;
+    let settled = false;
+    let timeoutTimer = null;
+    let killTimer = null;
+
+    const clearTimers = () => {
+      if (timeoutTimer) {
+        clearTimeout(timeoutTimer);
+        timeoutTimer = null;
+      }
+      if (killTimer) {
+        clearTimeout(killTimer);
+        killTimer = null;
+      }
+    };
+
+    if (hasTimeout) {
+      timeoutTimer = setTimeout(() => {
+        timedOut = true;
+        killTimer = killChildTree(child);
+      }, timeoutMs);
+    }
 
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
@@ -313,9 +361,35 @@ export function runClaude({ prompt, cwd, ...opts }) {
       stderr += chunk;
     });
     child.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimers();
       reject(new Error(`Failed to start "${bin}": ${err.message}`));
     });
     child.on("close", (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimers();
+      if (timedOut) {
+        resolve({
+          ok: false,
+          timedOut: true,
+          exitCode: null,
+          error: `claude timed out after ${timeoutMs}ms`,
+          result: "",
+          sessionId: null,
+          structuredOutput: null,
+          isError: true,
+          costUsd: null,
+          durationMs: null,
+          errors: [],
+          subtype: null,
+          terminalReason: null,
+          permissionDenials: [],
+          numTurns: null,
+        });
+        return;
+      }
       const parsed = parseClaudeJsonOutput(stdout);
       if (code !== 0 || parsed.isError) {
         const rawErr =

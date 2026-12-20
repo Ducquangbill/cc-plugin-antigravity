@@ -58,6 +58,13 @@ test("parseArgs validates --resume=, --model, --max-budget-usd, and --max-turns"
   assert.throws(() => parseArgs(["rescue", "--max-turns", "0", "fix"]), /--max-turns/);
   assert.throws(() => parseArgs(["rescue", "--max-turns=1.5", "fix"]), /--max-turns/);
   assert.throws(() => parseArgs(["rescue", "--max-turns=abc", "fix"]), /--max-turns/);
+
+  const gateSetup = parseArgs(["setup", "--gate-model", "haiku", "--gate-max-budget-usd", "0.5"]);
+  assert.equal(gateSetup.flags.gateModel, "haiku");
+  assert.equal(gateSetup.flags.gateMaxBudgetUsd, "0.5");
+  assert.throws(() => parseArgs(["setup", "--gate-model", "haiku;id"]), /--model/);
+  assert.throws(() => parseArgs(["setup", "--gate-max-budget-usd", "0"]), /--max-budget-usd/);
+  assert.throws(() => parseArgs(["setup", "--gate-max-budget-usd=-1"]), /--max-budget-usd/);
 });
 
 test("parseArgs rejects unknown flags and missing values", () => {

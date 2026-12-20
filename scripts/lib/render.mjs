@@ -3,6 +3,8 @@ export function renderSetup(info) {
     `Claude CLI:  ${info.installed ? `OK (${info.version})` : "NOT FOUND"}`,
     `Auth:        ${info.authenticated ? `OK (${info.auth?.authMethod || "ANTHROPIC_API_KEY"})` : "NOT LOGGED IN"}`,
     `Review gate: ${info.stopReviewGate ? "ENABLED (Stop hook)" : "DISABLED"}`,
+    `Gate model:  ${info.gateModel || "(default)"}`,
+    `Gate budget: $${Number(info.gateMaxBudgetUsd ?? 0.25).toFixed(2)}`,
   ];
   if (!info.installed) {
     lines.push("", "Install Claude Code: https://code.claude.com");

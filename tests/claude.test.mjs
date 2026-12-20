@@ -74,9 +74,13 @@ test("buildClaudeArgs emits OAuth-safe isolation flags only when enabled and nev
     strictMcpConfig: false,
     disableSlashCommands: false,
     excludeDynamicSystemPromptSections: false,
+    noSessionPersistence: false,
   });
 
   assert.deepEqual(disabled, ["-p", "--output-format", "json"]);
+
+  const noPersist = buildClaudeArgs({ noSessionPersistence: true });
+  assert.deepEqual(noPersist, ["-p", "--output-format", "json", "--no-session-persistence"]);
 });
 
 test("buildClaudeArgs blocks bypassPermissions unless CLAUDE_PLUGIN_ALLOW_BYPASS=1", () => {
@@ -323,4 +327,50 @@ test("renderJobResult strips duplicated Error: prefix and formats permission den
   assert.match(renderedCompleted, /done with partial access/);
   assert.match(renderedCompleted, /Permission denials:/);
   assert.match(renderedCompleted, /- Edit: readonly/);
+});
+
+test("runClaude times out, kills child process tree, and resolves timedOut result", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cc-plugin-timeout-"));
+  const jsPath = path.join(tmp, "fake-sleep-claude.mjs");
+  const markerPath = path.join(tmp, "finished.txt");
+  fs.writeFileSync(
+    jsPath,
+    `#!/usr/bin/env node
+import fs from "node:fs";
+setTimeout(() => {
+  fs.writeFileSync(${JSON.stringify(markerPath)}, "late", "utf8");
+}, 2000);
+`,
+    "utf8",
+  );
+  let fakeBin = jsPath;
+  if (process.platform === "win32") {
+    const cmdPath = path.join(tmp, "fake-sleep-claude.cmd");
+    fs.writeFileSync(cmdPath, `@echo off\r\n"${process.execPath}" "${jsPath}" %*\r\n`, "utf8");
+    fakeBin = cmdPath;
+  } else {
+    fs.chmodSync(jsPath, 0o755);
+  }
+
+  const prevBin = process.env.CLAUDE_BIN;
+  process.env.CLAUDE_BIN = fakeBin;
+  const started = Date.now();
+  try {
+    const res = await runClaude({ prompt: "slow", cwd: tmp, timeoutMs: 250 });
+    const elapsed = Date.now() - started;
+    assert.equal(res.ok, false);
+    assert.equal(res.timedOut, true);
+    assert.equal(res.exitCode, null);
+    assert.equal(res.isError, true);
+    assert.equal(res.result, "");
+    assert.equal(res.sessionId, null);
+    assert.equal(res.structuredOutput, null);
+    assert.equal(res.error, "claude timed out after 250ms");
+    assert.ok(elapsed < 1800, `expected fast timeout kill, took ${elapsed}ms`);
+    assert.equal(fs.existsSync(markerPath), false);
+  } finally {
+    if (prevBin === undefined) delete process.env.CLAUDE_BIN;
+    else process.env.CLAUDE_BIN = prevBin;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
