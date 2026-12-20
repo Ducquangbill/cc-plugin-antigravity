@@ -1,18 +1,21 @@
 ---
 name: claude-review
 description: >-
-  Run a read-only Claude Code review on uncommitted changes or a branch diff
-  against `--base <ref>`. Use for `/claude-review` or `/claude review`.
+  Read-only Claude Code diff review against uncommitted changes or `--base <ref>`
+  (`/claude-review`).
 ---
 
 # `/claude-review`
 
-Run a read-only code review via Claude Code (`--permission-mode plan`, edit tools disabled).
+Run an OAuth-safe read-only diff review (`--permission-mode plan`, `Bash`/`Edit`/`Write`/`NotebookEdit` denied, `--strict-mcp-config`, `--disable-slash-commands`, `--exclude-dynamic-system-prompt-sections`). Does not accept custom focus text; use `/claude-adversarial-review` to steer focus.
 
-1. Resolve `<plugin_root>` as two directories above this `SKILL.md`.
-2. Execute in the current workspace:
-   ```bash
-   node "<plugin_root>/scripts/claude-companion.mjs" review [flags]
-   ```
-   Supported flags: `--base <ref>`, `--background`, `--wait`, `--model <model>`, `--effort <low|medium|high|xhigh|max>`, `--max-budget-usd <amount>`.
-3. Return the verdict, findings, and `claude --resume <session-id>` verbatim.
+Run `../../scripts/claude-companion.mjs` relative to this `SKILL.md` from the workspace directory (forward slashes work in both Unix shells and Windows PowerShell):
+
+```text
+Unix:               node "<skill_dir>/../../scripts/claude-companion.mjs" review [flags]
+Windows PowerShell: node "<skill_dir>/../../scripts/claude-companion.mjs" review [flags]
+```
+
+Flags: `--base <ref>`, `--background`, `--wait`, `--model <model>`, `--effort <low|medium|high|xhigh|max>`, `--max-budget-usd <amount>`, `--max-turns <n>`, `--cwd <path>`, `--json`.
+
+Return the verdict, findings, and `claude --resume <session-id>` verbatim.

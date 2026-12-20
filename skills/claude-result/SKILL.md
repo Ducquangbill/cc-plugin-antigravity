@@ -1,16 +1,19 @@
 ---
 name: claude-result
 description: >-
-  Show the stored output and `claude --resume` session ID for a finished Claude
-  Code job. Use for `/claude-result` or `/claude result`.
+  Show output, metadata, and `claude --resume` ID for a Claude Code job
+  (`/claude-result`).
 ---
 
 # `/claude-result`
 
-Run:
+Run `../../scripts/claude-companion.mjs` relative to this `SKILL.md` from the workspace directory (forward slashes work in both Unix shells and Windows PowerShell):
 
-```bash
-node "<plugin_root>/scripts/claude-companion.mjs" result [job-id]
+```text
+Unix:               node "<skill_dir>/../../scripts/claude-companion.mjs" result [job-id] [flags]
+Windows PowerShell: node "<skill_dir>/../../scripts/claude-companion.mjs" result [job-id] [flags]
 ```
 
-where `<plugin_root>` is two directories above this `SKILL.md`. Present the stored output verbatim.
+Flags: `--cwd <path>`, `--json`.
+
+Shows final output (or partial output for running/cancelled jobs), permission denials, model, duration, cost, and `claude --resume <session-id>`. Present output verbatim.

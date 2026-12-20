@@ -1,32 +1,33 @@
 ---
 name: claude
 description: >-
-  Invoke Claude Code CLI directly from Antigravity. Use when the user runs
-  `/claude` or asks to delegate a review, adversarial review, rescue task, or
-  check Claude job status/results/cancel/setup.
+  Route `/claude` commands to the Claude Code Companion CLI (setup, review,
+  adversarial-review, rescue, status, result, cancel).
 ---
 
-# `/claude` — Claude Code Companion for Antigravity
+# `/claude`
 
-Route `/claude <subcommand> [args]` to the bundled Node companion script at
-`../../scripts/claude-companion.mjs` (resolved relative to this `SKILL.md`).
+Route `/claude <subcommand> [args]` to `../../scripts/claude-companion.mjs` (resolved relative to this `SKILL.md`).
+
+For automatic parallel background **Rescue** offload, prefer the bundled `claude-delegate` subagent. Direct `/claude*` slash commands remain supported.
 
 ## Subcommands
 
-- `setup [--enable-review-gate | --disable-review-gate]` — Check `claude` CLI availability, auth, and toggle the optional Stop review gate hook.
-- `review [--base <ref>] [--background] [--model <m>] [--effort <lvl>]` — Read-only code review of uncommitted changes or branch diff vs `<ref>`.
-- `adversarial-review [--base <ref>] [--background] [focus...]` — Steerable read-only review challenging design, assumptions, and failure modes.
-- `rescue [--resume [id]] [--fresh] [--readonly] [--background] [--model <m>] [--effort <lvl>] <task...>` — Delegate debugging, investigation, or implementation to Claude Code.
-- `status` — Show active and recent Claude jobs for the current workspace.
-- `result [job-id]` — Show final output and `claude --resume <id>` command for a finished job.
-- `cancel [job-id]` — Cancel a running background Claude job.
+- `setup [--enable-review-gate | --disable-review-gate] [--gate-model <model>] [--gate-max-budget-usd <amount>]` — Check `claude` CLI/auth and configure Stop Review Gate (defaults: budget `0.25`, `--max-turns 4`, `120s` timeout, diff-hash dedup, `fullyIdle` + subagent guard, `continuationActive` single-block-per-turn, structured JSON, OAuth-safe read-only isolation with `Bash` denied).
+- `review [--base <ref>] [--background | --wait] [--model <m>] [--effort <lvl>] [--max-budget-usd <amt>] [--max-turns <n>]` — OAuth-safe read-only diff review (`plan` mode; `Bash` and edit tools denied).
+- `adversarial-review [--base <ref>] [--background | --wait] [--model <m>] [--effort <lvl>] [--max-budget-usd <amt>] [--max-turns <n>] [focus...]` — Steerable OAuth-safe read-only challenge review (`Bash` and edit tools denied).
+- `rescue [--resume [<uuid>]] [--fresh] [--readonly] [--permission-mode <mode>] [--allowedTools <tools>] [--worktree] [--fork-session] [--background | --wait] [--model <m>] [--effort <lvl>] [--max-budget-usd <amt>] [--max-turns <n>] <task...>` — Delegate task with pre-assigned session ID, `agy:<jobId>` name, and `stream-json` progress.
+- `status` — List active and recent jobs with live `progress`, `model`, and `cost`.
+- `result [job-id]` — Show final/partial output, permission denials, and `claude --resume <id>`.
+- `cancel [job-id]` — Cancel a running job while preserving partial output and session ID.
 
-## Execution Steps
+Common flags: `--cwd <path>`, `--json`. `bypassPermissions` is blocked unless `CLAUDE_PLUGIN_ALLOW_BYPASS=1`.
 
-1. Resolve `<plugin_root>` as two directories above this `SKILL.md` file.
-2. Run in the user's current workspace directory:
-   ```bash
-   node "<plugin_root>/scripts/claude-companion.mjs" <subcommand> <args...>
-   ```
-3. Present the output directly to the user without rewriting technical findings, file paths, or `claude --resume` session IDs.
-4. If the user ran `/claude` with no subcommand, show the subcommand list above.
+## Execution
+
+Run from the user's current workspace directory using the explicit relative path `../../scripts/claude-companion.mjs` from this `SKILL.md`:
+
+- Unix: `node "<skill_dir>/../../scripts/claude-companion.mjs" <subcommand> <args...>`
+- Windows PowerShell: `node "<skill_dir>/../../scripts/claude-companion.mjs" <subcommand> <args...>`
+
+Present output verbatim without rewriting findings, file paths, or `claude --resume` session IDs. If invoked with no subcommand, show the list above.
