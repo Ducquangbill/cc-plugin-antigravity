@@ -194,6 +194,9 @@ export function buildClaudeArgs({
   permissionPromptsNone,
   maxBudgetUsd,
   maxTurns,
+  strictMcpConfig,
+  disableSlashCommands,
+  excludeDynamicSystemPromptSections,
 } = {}) {
   if (!ALLOWED_OUTPUT_FORMATS.has(outputFormat)) {
     throw new Error(`Invalid --output-format "${outputFormat}". Expected one of: ${[...ALLOWED_OUTPUT_FORMATS].join(", ")}`);
@@ -264,6 +267,15 @@ export function buildClaudeArgs({
   }
   if (maxTurns !== undefined && maxTurns !== null && maxTurns !== "") {
     args.push("--max-turns", validateMaxTurns(maxTurns));
+  }
+  if (strictMcpConfig) {
+    args.push("--strict-mcp-config");
+  }
+  if (disableSlashCommands) {
+    args.push("--disable-slash-commands");
+  }
+  if (excludeDynamicSystemPromptSections) {
+    args.push("--exclude-dynamic-system-prompt-sections");
   }
 
   return args;

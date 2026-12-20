@@ -44,6 +44,7 @@ test("buildClaudeArgs constructs valid flags and validates enums", () => {
     "--max-turns",
     "4",
   ]);
+  assert.equal(args.includes("--bare"), false);
 
   assert.throws(() => buildClaudeArgs({ effort: "turbo" }), /Invalid --effort/);
   assert.throws(() => buildClaudeArgs({ permissionMode: "yolo" }), /Invalid --permission-mode/);
@@ -55,6 +56,33 @@ test("buildClaudeArgs constructs valid flags and validates enums", () => {
   assert.throws(() => buildClaudeArgs({ maxTurns: 0 }), /Invalid --max-turns/);
   assert.throws(() => buildClaudeArgs({ maxTurns: 1.5 }), /Invalid --max-turns/);
   assert.throws(() => buildClaudeArgs({ maxTurns: "bad" }), /Invalid --max-turns/);
+});
+
+test("buildClaudeArgs emits OAuth-safe isolation flags only when enabled and never passes --bare", () => {
+  const isolated = buildClaudeArgs({
+    strictMcpConfig: true,
+    disableSlashCommands: true,
+    excludeDynamicSystemPromptSections: true,
+    bare: true,
+  });
+
+  assert.deepEqual(isolated, [
+    "-p",
+    "--output-format",
+    "json",
+    "--strict-mcp-config",
+    "--disable-slash-commands",
+    "--exclude-dynamic-system-prompt-sections",
+  ]);
+  assert.equal(isolated.includes("--bare"), false);
+
+  const disabled = buildClaudeArgs({
+    strictMcpConfig: false,
+    disableSlashCommands: false,
+    excludeDynamicSystemPromptSections: false,
+  });
+
+  assert.deepEqual(disabled, ["-p", "--output-format", "json"]);
 });
 
 test("buildClaudeArgs blocks bypassPermissions unless CLAUDE_PLUGIN_ALLOW_BYPASS=1", () => {

@@ -100,6 +100,9 @@ async function executeJob(cwd, job, runtimeInput = {}) {
       maxBudgetUsd: job.maxBudgetUsd,
       maxTurns: job.maxTurns,
       onProgress,
+      strictMcpConfig: job.strictMcpConfig,
+      disableSlashCommands: job.disableSlashCommands,
+      excludeDynamicSystemPromptSections: job.excludeDynamicSystemPromptSections,
     });
 
     // Re-read in case job was cancelled while running
@@ -335,7 +338,10 @@ async function main() {
       model: flags.model || null,
       effort: flags.effort || null,
       permissionMode: "plan",
-      disallowedTools: ["Edit", "Write", "NotebookEdit"],
+      disallowedTools: ["Bash", "Edit", "Write", "NotebookEdit"],
+      strictMcpConfig: true,
+      disableSlashCommands: true,
+      excludeDynamicSystemPromptSections: true,
       maxBudgetUsd: flags.maxBudgetUsd || null,
       maxTurns: flags.maxTurns || null,
       createdAt: new Date().toISOString(),
