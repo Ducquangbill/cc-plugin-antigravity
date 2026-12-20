@@ -1,3 +1,8 @@
+export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const MODEL_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/;
+export const MAX_BUDGET_RE = /^\d+(\.\d+)?$/;
+export const MAX_TURNS_RE = /^[1-9]\d*$/;
+
 const VALUE_FLAGS = new Set([
   "--base",
   "--model",
@@ -5,6 +10,7 @@ const VALUE_FLAGS = new Set([
   "--permission-mode",
   "--cwd",
   "--max-budget-usd",
+  "--max-turns",
 ]);
 
 const BOOL_FLAGS = new Set([
@@ -18,6 +24,44 @@ const BOOL_FLAGS = new Set([
   "--help",
   "-h",
 ]);
+
+export function validateModel(value) {
+  if (typeof value !== "string" || !MODEL_RE.test(value)) {
+    throw new Error(`Invalid --model "${value}". Expected 1-128 safe characters matching ${MODEL_RE}.`);
+  }
+  return value;
+}
+
+export function validateResume(value) {
+  if (typeof value !== "string" || !UUID_RE.test(value)) {
+    throw new Error(`Invalid --resume "${value}". Expected a valid UUID session ID.`);
+  }
+  return value;
+}
+
+export function validateMaxBudgetUsd(value) {
+  const str = String(value);
+  const num = Number(str);
+  if (!MAX_BUDGET_RE.test(str) || !Number.isFinite(num) || num <= 0) {
+    throw new Error(`Invalid --max-budget-usd "${value}". Expected a positive decimal number.`);
+  }
+  return str;
+}
+
+export function validateMaxTurns(value) {
+  const str = String(value);
+  if (!MAX_TURNS_RE.test(str)) {
+    throw new Error(`Invalid --max-turns "${value}". Expected a positive integer.`);
+  }
+  return str;
+}
+
+function validateValueFlag(flag, val) {
+  if (flag === "--model") return validateModel(val);
+  if (flag === "--max-budget-usd") return validateMaxBudgetUsd(val);
+  if (flag === "--max-turns") return validateMaxTurns(val);
+  return val;
+}
 
 /**
  * Parse CLI arguments for claude-companion.
@@ -38,7 +82,7 @@ export function parseArgs(argv) {
 
     if (token === "--resume" || token === "-r") {
       const next = rest[i + 1];
-      if (next && !next.startsWith("-") && /^[a-zA-Z0-9_-]{4,}$/.test(next)) {
+      if (next && UUID_RE.test(next)) {
         flags.resume = next;
         i += 1;
       } else {
@@ -52,11 +96,11 @@ export function parseArgs(argv) {
       const key = token.slice(0, eq);
       const val = token.slice(eq + 1);
       if (key === "--resume") {
-        flags.resume = val || true;
+        flags.resume = val === "" ? true : validateResume(val);
         continue;
       }
       if (VALUE_FLAGS.has(key)) {
-        flags[toCamel(key)] = val;
+        flags[toCamel(key)] = validateValueFlag(key, val);
         continue;
       }
       throw new Error(`Unknown option: ${key}`);
@@ -67,7 +111,7 @@ export function parseArgs(argv) {
       if (next === undefined || next.startsWith("-")) {
         throw new Error(`Missing value for ${token}`);
       }
-      flags[toCamel(token)] = next;
+      flags[toCamel(token)] = validateValueFlag(token, next);
       i += 1;
       continue;
     }

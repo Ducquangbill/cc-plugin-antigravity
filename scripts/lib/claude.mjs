@@ -1,34 +1,107 @@
 import { spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  validateMaxBudgetUsd,
+  validateMaxTurns,
+  validateModel,
+  validateResume,
+} from "./args.mjs";
 
 const ALLOWED_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
 const ALLOWED_PERMISSION_MODES = new Set([
+  "plan",
   "acceptEdits",
   "auto",
-  "bypassPermissions",
-  "manual",
   "dontAsk",
-  "plan",
+  "manual",
 ]);
 
-export function resolveClaudeBin() {
-  return process.env.CLAUDE_BIN || "claude";
+function isExistingFile(filePath) {
+  try {
+    return fs.statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
 }
 
-function spawnOptions(cwd, extra = {}) {
-  const bin = resolveClaudeBin();
-  // On Windows, .cmd/.bat shims require shell: true; native .exe or Unix binaries do not.
-  const needsShell = process.platform === "win32" && /\.(cmd|bat)$/i.test(bin);
+export function resolveClaudeBin(env = process.env, platform = process.platform) {
+  if (env.CLAUDE_BIN) {
+    return env.CLAUDE_BIN;
+  }
+  if (platform !== "win32") {
+    return "claude";
+  }
+  const rawPath = env.PATH ?? env.Path ?? "";
+  const dirs = rawPath
+    .split(";")
+    .map((entry) => entry.trim().replace(/^"(.*)"$/, "$1"))
+    .filter(Boolean);
+
+  for (const candidates of [["claude.exe"], ["claude.cmd", "claude.bat"]]) {
+    for (const dir of dirs) {
+      for (const name of candidates) {
+        const candidate = path.win32.join(dir, name);
+        if (isExistingFile(candidate)) {
+          return candidate;
+        }
+      }
+    }
+  }
+
+  return "claude";
+}
+
+const CMD_META_RE = /([()\][%!^"`<>&|;, *?])/g;
+
+function escapeCmdCommand(arg) {
+  return String(arg).replace(CMD_META_RE, "^$1");
+}
+
+function escapeCmdArg(arg, doubleEscape) {
+  let out = String(arg);
+  out = out.replace(/(?=(\\+?)?)\1"/g, '$1$1\\"');
+  out = out.replace(/(?=(\\+?)?)\1$/, "$1$1");
+  out = `"${out}"`;
+  out = out.replace(CMD_META_RE, "^$1");
+  if (doubleEscape) {
+    out = out.replace(CMD_META_RE, "^$1");
+  }
+  return out;
+}
+
+export function buildSpawnInvocation(bin, args, platform = process.platform) {
+  if (platform === "win32" && /\.(cmd|bat)$/i.test(bin)) {
+    const command = process.env.comspec || process.env.ComSpec || "cmd.exe";
+    const escapedBin = escapeCmdCommand(bin);
+    const escapedArgs = args.map((arg) => escapeCmdArg(arg, true));
+    const cmdLine = `"${[escapedBin, ...escapedArgs].join(" ")}"`;
+    return {
+      command,
+      args: ["/d", "/s", "/c", cmdLine],
+      options: { shell: false, windowsVerbatimArguments: true },
+    };
+  }
   return {
+    command: bin,
+    args,
+    options: { shell: false },
+  };
+}
+
+function spawnClaudeSync(bin, args, cwd, extra = {}) {
+  const inv = buildSpawnInvocation(bin, args);
+  return spawnSync(inv.command, inv.args, {
     cwd,
     windowsHide: true,
-    shell: needsShell,
+    ...inv.options,
     ...extra,
-  };
+  });
 }
 
 export function checkClaudeSetup(cwd = process.cwd()) {
   const bin = resolveClaudeBin();
-  const ver = spawnSync(bin, ["--version"], spawnOptions(cwd, { encoding: "utf8" }));
+  const ver = spawnClaudeSync(bin, ["--version"], cwd, { encoding: "utf8" });
 
   if (ver.error || ver.status !== 0) {
     return {
@@ -42,7 +115,7 @@ export function checkClaudeSetup(cwd = process.cwd()) {
   }
 
   const version = (ver.stdout || "").trim();
-  const authRes = spawnSync(bin, ["auth", "status"], spawnOptions(cwd, { encoding: "utf8" }));
+  const authRes = spawnClaudeSync(bin, ["auth", "status"], cwd, { encoding: "utf8" });
   let auth = null;
   try {
     auth = JSON.parse((authRes.stdout || "").trim());
@@ -90,11 +163,12 @@ export function buildClaudeArgs({
   jsonSchema,
   resume,
   maxBudgetUsd,
+  maxTurns,
 } = {}) {
   const args = ["-p", "--output-format", "json"];
 
   if (model) {
-    args.push("--model", model);
+    args.push("--model", validateModel(model));
   }
   if (effort) {
     if (!ALLOWED_EFFORTS.has(effort)) {
@@ -103,7 +177,13 @@ export function buildClaudeArgs({
     args.push("--effort", effort);
   }
   if (permissionMode) {
-    if (!ALLOWED_PERMISSION_MODES.has(permissionMode)) {
+    if (permissionMode === "bypassPermissions") {
+      if (process.env.CLAUDE_PLUGIN_ALLOW_BYPASS !== "1") {
+        throw new Error(
+          `Permission mode "bypassPermissions" is blocked by default. Set CLAUDE_PLUGIN_ALLOW_BYPASS=1 to allow it.`,
+        );
+      }
+    } else if (!ALLOWED_PERMISSION_MODES.has(permissionMode)) {
       throw new Error(
         `Invalid --permission-mode "${permissionMode}". Expected one of: ${[...ALLOWED_PERMISSION_MODES].join(", ")}`,
       );
@@ -117,10 +197,13 @@ export function buildClaudeArgs({
     args.push("--json-schema", serializeJsonSchema(jsonSchema));
   }
   if (typeof resume === "string" && resume.length > 0) {
-    args.push("--resume", resume);
+    args.push("--resume", validateResume(resume));
   }
-  if (maxBudgetUsd) {
-    args.push("--max-budget-usd", String(maxBudgetUsd));
+  if (maxBudgetUsd !== undefined && maxBudgetUsd !== null && maxBudgetUsd !== "") {
+    args.push("--max-budget-usd", validateMaxBudgetUsd(maxBudgetUsd));
+  }
+  if (maxTurns !== undefined && maxTurns !== null && maxTurns !== "") {
+    args.push("--max-turns", validateMaxTurns(maxTurns));
   }
 
   return args;
@@ -197,9 +280,15 @@ export function parseClaudeJsonOutput(stdout) {
 export function runClaude({ prompt, cwd, ...opts }) {
   const bin = resolveClaudeBin();
   const args = buildClaudeArgs(opts);
+  const inv = buildSpawnInvocation(bin, args);
 
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, spawnOptions(cwd, { stdio: ["pipe", "pipe", "pipe"] }));
+    const child = spawn(inv.command, inv.args, {
+      cwd,
+      windowsHide: true,
+      ...inv.options,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
     let stdout = "";
     let stderr = "";
 

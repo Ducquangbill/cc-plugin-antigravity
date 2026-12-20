@@ -9,6 +9,8 @@ import test from "node:test";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const COMPANION = path.resolve(__dirname, "..", "scripts", "claude-companion.mjs");
 
+const FAKE_SESSION_ID = "11111111-2222-3333-4444-555555555555";
+
 function createFakeClaude(dir) {
   const jsPath = path.join(dir, "fake-claude.mjs");
   fs.writeFileSync(
@@ -38,7 +40,7 @@ process.stdin.on("end", () => {
     console.log(JSON.stringify({
       type: "result",
       is_error: false,
-      session_id: resumed || "fake-session-001",
+      session_id: resumed || "${FAKE_SESSION_ID}",
       total_cost_usd: 0.005,
       duration_ms: 42,
       result: "Handled: " + stdin.trim() + (resumed ? " [resumed:" + resumed + "]" : ""),
@@ -83,12 +85,12 @@ test("companion setup, rescue, resume, status, result, and background cancel lif
     const rescue = runCompanion(["rescue", "fix bug 1"], env, tmp);
     assert.equal(rescue.status, 0, rescue.stderr);
     assert.match(rescue.stdout, /Handled: fix bug 1/);
-    assert.match(rescue.stdout, /claude --resume fake-session-001/);
+    assert.match(rescue.stdout, new RegExp(`claude --resume ${FAKE_SESSION_ID}`));
 
     // rescue --resume (auto-picks latest rescue session)
     const resumed = runCompanion(["rescue", "--resume", "follow up"], env, tmp);
     assert.equal(resumed.status, 0, resumed.stderr);
-    assert.match(resumed.stdout, /\[resumed:fake-session-001\]/);
+    assert.match(resumed.stdout, new RegExp(`\\[resumed:${FAKE_SESSION_ID}\\]`));
 
     // status & result
     const status = runCompanion(["status"], env, tmp);
