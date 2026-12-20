@@ -194,7 +194,7 @@ test("parseClaudeJsonOutput extracts diagnostic fields from error envelopes", ()
   assert.equal(parsed.isError, true);
   assert.equal(parsed.result, "");
   assert.equal(parsed.subtype, "error_max_budget_usd");
-  assert.deepEqual(parsed.errors, ["Exceeded budget of $0.50", "null"]);
+  assert.deepEqual(parsed.errors, ["Exceeded budget of $0.50"]);
   assert.equal(parsed.terminalReason, "budget_exhausted");
   assert.deepEqual(parsed.permissionDenials, [{ tool_name: "Bash", reason: "denied" }]);
   assert.equal(parsed.numTurns, 2);

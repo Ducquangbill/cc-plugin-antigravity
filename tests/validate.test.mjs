@@ -96,6 +96,11 @@ test("filterAgyFindings ignores only warning on root AGENTS.md", () => {
       message: "never loaded: plugins load rules only from rules/. Move it to rules/AGENTS.md",
     },
     {
+      severity: "warning",
+      file: "AGENTS.md",
+      message: "unexpected frontmatter key",
+    },
+    {
       severity: "error",
       file: "AGENTS.md",
       message: "syntax error",

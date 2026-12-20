@@ -62,15 +62,13 @@ function escapeCmdCommand(arg) {
   return String(arg).replace(CMD_META_RE, "^$1");
 }
 
-function escapeCmdArg(arg, doubleEscape) {
+function escapeCmdArg(arg) {
   let out = String(arg);
   out = out.replace(/(?=(\\+?)?)\1"/g, '$1$1\\"');
   out = out.replace(/(?=(\\+?)?)\1$/, "$1$1");
   out = `"${out}"`;
   out = out.replace(CMD_META_RE, "^$1");
-  if (doubleEscape) {
-    out = out.replace(CMD_META_RE, "^$1");
-  }
+  out = out.replace(CMD_META_RE, "^$1");
   return out;
 }
 
@@ -78,7 +76,7 @@ export function buildSpawnInvocation(bin, args, platform = process.platform) {
   if (platform === "win32" && /\.(cmd|bat)$/i.test(bin)) {
     const command = process.env.comspec || process.env.ComSpec || "cmd.exe";
     const escapedBin = escapeCmdCommand(bin);
-    const escapedArgs = args.map((arg) => escapeCmdArg(arg, true));
+    const escapedArgs = args.map((arg) => escapeCmdArg(arg));
     const cmdLine = `"${[escapedBin, ...escapedArgs].join(" ")}"`;
     return {
       command,
@@ -178,6 +176,23 @@ function serializeJsonSchema(jsonSchema) {
   return JSON.stringify(jsonSchema);
 }
 
+export function validatePermissionMode(permissionMode) {
+  if (!permissionMode) return;
+  if (permissionMode === "bypassPermissions") {
+    if (process.env.CLAUDE_PLUGIN_ALLOW_BYPASS !== "1") {
+      throw new Error(
+        `Permission mode "bypassPermissions" is blocked by default. Set CLAUDE_PLUGIN_ALLOW_BYPASS=1 to allow it.`,
+      );
+    }
+    return;
+  }
+  if (!ALLOWED_PERMISSION_MODES.has(permissionMode)) {
+    throw new Error(
+      `Invalid --permission-mode "${permissionMode}". Expected one of: ${[...ALLOWED_PERMISSION_MODES].join(", ")}`,
+    );
+  }
+}
+
 export function buildClaudeArgs({
   outputFormat = "json",
   model,
@@ -217,17 +232,7 @@ export function buildClaudeArgs({
     args.push("--effort", effort);
   }
   if (permissionMode) {
-    if (permissionMode === "bypassPermissions") {
-      if (process.env.CLAUDE_PLUGIN_ALLOW_BYPASS !== "1") {
-        throw new Error(
-          `Permission mode "bypassPermissions" is blocked by default. Set CLAUDE_PLUGIN_ALLOW_BYPASS=1 to allow it.`,
-        );
-      }
-    } else if (!ALLOWED_PERMISSION_MODES.has(permissionMode)) {
-      throw new Error(
-        `Invalid --permission-mode "${permissionMode}". Expected one of: ${[...ALLOWED_PERMISSION_MODES].join(", ")}`,
-      );
-    }
+    validatePermissionMode(permissionMode);
     args.push("--permission-mode", permissionMode);
   }
   if (disallowedTools && disallowedTools.length > 0) {
@@ -314,7 +319,9 @@ function extractEnvelope(envelope) {
     isError: Boolean(envelope.is_error),
     costUsd: typeof envelope.total_cost_usd === "number" ? envelope.total_cost_usd : null,
     durationMs: typeof envelope.duration_ms === "number" ? envelope.duration_ms : null,
-    errors: Array.isArray(envelope.errors) ? envelope.errors.map(String).filter(Boolean) : [],
+    errors: Array.isArray(envelope.errors)
+      ? envelope.errors.filter((entry) => entry !== null && entry !== undefined).map(String).filter(Boolean)
+      : [],
     subtype: typeof envelope.subtype === "string" ? envelope.subtype : null,
     terminalReason: typeof envelope.terminal_reason === "string" ? envelope.terminal_reason : null,
     permissionDenials: Array.isArray(envelope.permission_denials) ? envelope.permission_denials : [],
@@ -589,11 +596,7 @@ export function runClaude({ prompt, cwd, onProgress, timeoutMs, ...opts }) {
           isError: true,
           costUsd: null,
           durationMs: null,
-          errors: [],
-          subtype: null,
-          terminalReason: null,
-          permissionDenials: [],
-          numTurns: null,
+          ...EMPTY_DIAGNOSTICS,
         });
         return;
       }

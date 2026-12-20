@@ -9,6 +9,7 @@ import {
   getClaudeVersion,
   runClaude,
   supportsPermissionPromptsFlag,
+  validatePermissionMode,
 } from "./lib/claude.mjs";
 import { collectReviewContext } from "./lib/git.mjs";
 import {
@@ -196,7 +197,7 @@ Usage:
 
 Commands:
   setup [--enable-review-gate | --disable-review-gate] [--gate-model <model>] [--gate-max-budget-usd <amount>]
-                                       Check claude CLI/auth and configure Stop review gate
+                                       Check claude CLI/auth and configure Stop Review Gate
   review [--base <ref>] [--background] Read-only code review of current changes
   adversarial-review [--base <ref>] [--background] [focus...]
                                        Steerable challenge review of design & risks
@@ -388,7 +389,11 @@ async function main() {
     }
 
     const permissionMode = flags.readonly ? "plan" : flags.permissionMode || "acceptEdits";
+    validatePermissionMode(permissionMode);
     const disallowedTools = flags.readonly ? ["Edit", "Write", "NotebookEdit"] : [];
+    const targetLabel = resumeId
+      ? `resume ${resumeId.slice(0, 8)}${flags.forkSession ? " (fork)" : ""}`
+      : "rescue task";
 
     const jobId = createJobId("rsc");
     const job = {
@@ -396,7 +401,7 @@ async function main() {
       kind: "rescue",
       status: "queued",
       cwd,
-      target: task.slice(0, 120),
+      target: targetLabel,
       model: flags.model || null,
       effort: flags.effort || null,
       permissionMode,

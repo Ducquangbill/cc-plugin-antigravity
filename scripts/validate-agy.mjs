@@ -37,10 +37,19 @@ function resolveAgyBin(env = process.env, platform = process.platform) {
   return "agy";
 }
 
+const ROOT_AGENTS_WARNING_RE = /never loaded:\s*plugins load rules only from rules\//i;
+
 export function filterAgyFindings(findings) {
   return findings.filter(
     (finding) =>
-      !(finding && typeof finding === "object" && finding.severity === "warning" && finding.file === "AGENTS.md"),
+      !(
+        finding &&
+        typeof finding === "object" &&
+        finding.severity === "warning" &&
+        finding.file === "AGENTS.md" &&
+        typeof finding.message === "string" &&
+        ROOT_AGENTS_WARNING_RE.test(finding.message)
+      ),
   );
 }
 

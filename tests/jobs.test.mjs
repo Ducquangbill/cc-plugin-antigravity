@@ -420,3 +420,28 @@ test("background rescue persists live stream-json progress and cancel preserves 
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("rescue --permission-mode bypassPermissions --background exits non-zero without creating job or handoff", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cc-plugin-bypass-bg-"));
+  const stateDir = path.join(tmp, "state");
+  const fakeBin = createFakeClaude(tmp);
+  const env = {
+    CLAUDE_BIN: fakeBin,
+    CLAUDE_PLUGIN_STATE_DIR: stateDir,
+    CLAUDE_PLUGIN_ALLOW_BYPASS: "0",
+  };
+
+  try {
+    const res = runCompanion(
+      ["rescue", "--permission-mode", "bypassPermissions", "--background", "--json", "blocked task"],
+      env,
+      tmp,
+    );
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, /CLAUDE_PLUGIN_ALLOW_BYPASS=1/);
+    const entries = fs.existsSync(stateDir) ? fs.readdirSync(stateDir) : [];
+    assert.deepEqual(entries, []);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

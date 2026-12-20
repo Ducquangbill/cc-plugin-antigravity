@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,11 +17,6 @@ function readStdinJson() {
 
 function emit(payload) {
   process.stdout.write(`${JSON.stringify(payload)}\n`);
-}
-
-function computeDiffHash(ctx) {
-  const payload = `${ctx.stat}\n---\n${ctx.diff}\n---\n${ctx.untracked.join("\n")}`;
-  return crypto.createHash("sha256").update(payload).digest("hex");
 }
 
 export function parseGateResponse(structuredOutput) {
@@ -73,7 +67,7 @@ async function main() {
 
   let ctx;
   try {
-    ctx = collectReviewContext(cwd);
+    ctx = collectReviewContext(cwd, { includeDiffHash: true });
   } catch {
     emit({});
     return;
@@ -84,7 +78,7 @@ async function main() {
     return;
   }
 
-  const diffHash = computeDiffHash(ctx);
+  const diffHash = ctx.diffHash;
   if (diffHash === config.lastReviewedDiffHash) {
     emit({});
     return;

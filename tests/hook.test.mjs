@@ -307,6 +307,60 @@ test("stop-review-gate hook deduplicates by diff hash, passes isolation flags, a
     assert.equal(retried.decision, "continue");
     assert.match(retried.reason, /extra\.js:1 missing export/);
     assert.equal(readCalls(logFile).length, 4);
+
+    fs.writeFileSync(path.join(repoDir, "extra.js"), "export const y = 2;\n", "utf8");
+    const afterUntrackedEdit = runHook(
+      { cwd: repoDir, terminationReason: "NO_TOOL_CALL", continuationActive: false, fullyIdle: true },
+      { ...baseEnv, FAKE_GATE_OUTPUT: JSON.stringify({ decision: "allow", reason: "updated untracked file" }) },
+      repoDir,
+    );
+    assert.deepEqual(afterUntrackedEdit, {});
+    assert.equal(readCalls(logFile).length, 5);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("stop-review-gate hook detects changes beyond truncated diff window", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cc-plugin-hook-trunc-"));
+  const stateDir = path.join(tmp, "state");
+  const repoDir = path.join(tmp, "repo");
+  const logFile = path.join(tmp, "calls.jsonl");
+  const fakeBin = createFakeGateClaude(tmp);
+  const baseEnv = { CLAUDE_BIN: fakeBin, CLAUDE_PLUGIN_STATE_DIR: stateDir, FAKE_GATE_LOG: logFile };
+
+  try {
+    initDirtyRepo(repoDir);
+    const en = spawnSync(process.execPath, [COMPANION, "setup", "--enable-review-gate"], {
+      cwd: repoDir,
+      env: { ...process.env, ...baseEnv },
+      encoding: "utf8",
+      windowsHide: true,
+    });
+    assert.equal(en.status, 0, `${en.stdout}\n${en.stderr}`);
+
+    const bigLines = Array.from({ length: 1500 }, (_, i) => `line-${i}-${"x".repeat(90)}`).join("\n");
+    fs.writeFileSync(path.join(repoDir, "a-big.txt"), "", "utf8");
+    fs.writeFileSync(path.join(repoDir, "z-tail.txt"), "first\n", "utf8");
+    git(repoDir, "add", "a-big.txt", "z-tail.txt");
+    git(repoDir, "commit", "-m", "add big and tail");
+    fs.writeFileSync(path.join(repoDir, "a-big.txt"), `${bigLines}\n`, "utf8");
+    fs.writeFileSync(path.join(repoDir, "z-tail.txt"), "second\n", "utf8");
+
+    runHook(
+      { cwd: repoDir, terminationReason: "NO_TOOL_CALL", continuationActive: false, fullyIdle: true },
+      { ...baseEnv, FAKE_GATE_OUTPUT: JSON.stringify({ decision: "allow", reason: "first big" }) },
+      repoDir,
+    );
+    assert.equal(readCalls(logFile).length, 1);
+
+    fs.writeFileSync(path.join(repoDir, "z-tail.txt"), "third\n", "utf8");
+    runHook(
+      { cwd: repoDir, terminationReason: "NO_TOOL_CALL", continuationActive: false, fullyIdle: true },
+      { ...baseEnv, FAKE_GATE_OUTPUT: JSON.stringify({ decision: "allow", reason: "second big" }) },
+      repoDir,
+    );
+    assert.equal(readCalls(logFile).length, 2);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

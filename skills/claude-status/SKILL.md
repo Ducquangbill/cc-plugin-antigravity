@@ -16,4 +16,4 @@ Windows PowerShell: node "<skill_dir>/../../scripts/claude-companion.mjs" status
 
 Flags: `--cwd <path>`, `--json`.
 
-Shows job ID, kind, status, timestamp, session ID prefix, plus live `model`, `cost`, and `progress` lines from active/recent runs. Present the output directly.
+Shows job ID, kind, status, timestamp, session ID prefix, plus live `model`, `cost`, and `progress` lines from active/recent jobs. Present the output directly.

@@ -190,6 +190,8 @@ test("persisted job JSON omits prompt and diff body, and handoff files are delet
 
       const rawBgFast = fs.readFileSync(path.join(stateDir, `${bgFastInfo.id}.json`), "utf8");
       assert.equal(rawBgFast.includes('"prompt"'), false);
+      assert.equal(rawBgFast.includes("secret bg task"), false);
+      assert.equal(JSON.parse(rawBgFast).target, "rescue task");
 
       const handoffPath = path.join(stateDir, "rsc-manual.handoff.json");
       saveJob(repo, {
