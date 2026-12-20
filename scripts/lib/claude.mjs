@@ -2,11 +2,15 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  UUID_RE,
+  validateAllowedTools,
   validateMaxBudgetUsd,
   validateMaxTurns,
   validateModel,
   validateResume,
 } from "./args.mjs";
+
+const ALLOWED_OUTPUT_FORMATS = new Set(["json", "stream-json"]);
 
 const ALLOWED_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
 const ALLOWED_PERMISSION_MODES = new Set([
@@ -99,6 +103,25 @@ function spawnClaudeSync(bin, args, cwd, extra = {}) {
   });
 }
 
+export function supportsPermissionPromptsFlag(versionStr) {
+  if (typeof versionStr !== "string") return false;
+  const match = versionStr.match(/(\d+)\.(\d+)\.(\d+)/);
+  if (!match) return false;
+  const [, maj, min, pat] = match.map(Number);
+  if (maj !== 2) return maj > 2;
+  if (min !== 1) return min > 1;
+  return pat >= 259;
+}
+
+export function getClaudeVersion(cwd = process.cwd()) {
+  const bin = resolveClaudeBin();
+  const ver = spawnClaudeSync(bin, ["--version"], cwd, { encoding: "utf8" });
+  if (ver.error || ver.status !== 0) {
+    return null;
+  }
+  return (ver.stdout || "").trim() || null;
+}
+
 export function checkClaudeSetup(cwd = process.cwd()) {
   const bin = resolveClaudeBin();
   const ver = spawnClaudeSync(bin, ["--version"], cwd, { encoding: "utf8" });
@@ -156,16 +179,29 @@ function serializeJsonSchema(jsonSchema) {
 }
 
 export function buildClaudeArgs({
+  outputFormat = "json",
   model,
   effort,
   permissionMode,
   disallowedTools,
+  allowedTools,
   jsonSchema,
   resume,
+  sessionId,
+  sessionName,
+  worktree,
+  forkSession,
+  permissionPromptsNone,
   maxBudgetUsd,
   maxTurns,
 } = {}) {
-  const args = ["-p", "--output-format", "json"];
+  if (!ALLOWED_OUTPUT_FORMATS.has(outputFormat)) {
+    throw new Error(`Invalid --output-format "${outputFormat}". Expected one of: ${[...ALLOWED_OUTPUT_FORMATS].join(", ")}`);
+  }
+  const args = ["-p", "--output-format", outputFormat];
+  if (outputFormat === "stream-json") {
+    args.push("--verbose");
+  }
 
   if (model) {
     args.push("--model", validateModel(model));
@@ -193,11 +229,35 @@ export function buildClaudeArgs({
   if (disallowedTools && disallowedTools.length > 0) {
     args.push("--disallowedTools", disallowedTools.join(","));
   }
+  if (allowedTools !== undefined && allowedTools !== null && allowedTools !== "") {
+    const raw = Array.isArray(allowedTools) ? allowedTools.join(",") : allowedTools;
+    if (raw) {
+      args.push("--allowedTools", validateAllowedTools(raw));
+    }
+  }
   if (jsonSchema) {
     args.push("--json-schema", serializeJsonSchema(jsonSchema));
   }
   if (typeof resume === "string" && resume.length > 0) {
     args.push("--resume", validateResume(resume));
+  }
+  if (sessionId !== undefined && sessionId !== null && sessionId !== "") {
+    if (typeof sessionId !== "string" || !UUID_RE.test(sessionId)) {
+      throw new Error(`Invalid --session-id "${sessionId}". Expected a valid UUID session ID.`);
+    }
+    args.push("--session-id", sessionId);
+  }
+  if (typeof sessionName === "string" && sessionName.trim().length > 0) {
+    args.push("--name", sessionName.trim());
+  }
+  if (worktree) {
+    args.push("--worktree");
+  }
+  if (forkSession) {
+    args.push("--fork-session");
+  }
+  if (permissionPromptsNone) {
+    args.push("--permission-prompts", "none");
   }
   if (maxBudgetUsd !== undefined && maxBudgetUsd !== null && maxBudgetUsd !== "") {
     args.push("--max-budget-usd", validateMaxBudgetUsd(maxBudgetUsd));
@@ -209,17 +269,47 @@ export function buildClaudeArgs({
   return args;
 }
 
-export function parseClaudeJsonOutput(stdout) {
-  const emptyDiagnostics = {
-    errors: [],
-    subtype: null,
-    terminalReason: null,
-    permissionDenials: [],
-    numTurns: null,
+const EMPTY_DIAGNOSTICS = {
+  errors: [],
+  subtype: null,
+  terminalReason: null,
+  permissionDenials: [],
+  numTurns: null,
+};
+
+function extractEnvelope(envelope) {
+  let structuredOutput = envelope.structured_output ?? null;
+  const resultText = typeof envelope.result === "string" ? envelope.result : "";
+
+  if (!structuredOutput && resultText) {
+    const trimmedResult = resultText.trim();
+    if (trimmedResult.startsWith("{") && trimmedResult.endsWith("}")) {
+      try {
+        structuredOutput = JSON.parse(trimmedResult);
+      } catch {
+      }
+    }
+  }
+
+  return {
+    result: resultText,
+    sessionId: envelope.session_id || null,
+    structuredOutput,
+    isError: Boolean(envelope.is_error),
+    costUsd: typeof envelope.total_cost_usd === "number" ? envelope.total_cost_usd : null,
+    durationMs: typeof envelope.duration_ms === "number" ? envelope.duration_ms : null,
+    errors: Array.isArray(envelope.errors) ? envelope.errors.map(String).filter(Boolean) : [],
+    subtype: typeof envelope.subtype === "string" ? envelope.subtype : null,
+    terminalReason: typeof envelope.terminal_reason === "string" ? envelope.terminal_reason : null,
+    permissionDenials: Array.isArray(envelope.permission_denials) ? envelope.permission_denials : [],
+    numTurns: typeof envelope.num_turns === "number" ? envelope.num_turns : null,
   };
+}
+
+export function parseClaudeJsonOutput(stdout) {
   const trimmed = (stdout || "").trim();
   if (!trimmed) {
-    return { result: "", sessionId: null, structuredOutput: null, isError: false, ...emptyDiagnostics };
+    return { result: "", sessionId: null, structuredOutput: null, isError: false, ...EMPTY_DIAGNOSTICS };
   }
 
   // Claude --output-format json emits a single JSON object (or occasionally NDJSON lines)
@@ -242,44 +332,157 @@ export function parseClaudeJsonOutput(stdout) {
   }
 
   if (!envelope || typeof envelope !== "object") {
-    return { result: trimmed, sessionId: null, structuredOutput: null, isError: false, ...emptyDiagnostics };
+    return { result: trimmed, sessionId: null, structuredOutput: null, isError: false, ...EMPTY_DIAGNOSTICS };
   }
 
-  let structuredOutput = envelope.structured_output ?? null;
-  const resultText = typeof envelope.result === "string" ? envelope.result : "";
+  return extractEnvelope(envelope);
+}
 
-  if (!structuredOutput && resultText) {
-    const trimmedResult = resultText.trim();
-    if (trimmedResult.startsWith("{") && trimmedResult.endsWith("}")) {
-      try {
-        structuredOutput = JSON.parse(trimmedResult);
-      } catch {
-        // plain text
-      }
+function summarizeProgressText(text) {
+  const lines = String(text)
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const last = lines[lines.length - 1] || "";
+  return last.length > 120 ? `${last.slice(0, 117)}...` : last;
+}
+
+export function createStreamJsonParser(onProgress) {
+  let buffer = "";
+  let partialOutput = "";
+  let progress = null;
+  let model = null;
+  let costUsd = null;
+  let sessionId = null;
+  let resultEnvelope = null;
+
+  const notify = () => {
+    if (typeof onProgress !== "function") return;
+    try {
+      onProgress({ progress, partialOutput, model, costUsd, sessionId });
+    } catch {
     }
-  }
+  };
+
+  const processLine = (line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let event;
+    try {
+      event = JSON.parse(trimmed);
+    } catch {
+      return;
+    }
+    if (!event || typeof event !== "object") return;
+
+    if (typeof event.session_id === "string" && event.session_id) {
+      sessionId = event.session_id;
+    }
+    if (typeof event.total_cost_usd === "number") {
+      costUsd = event.total_cost_usd;
+    } else if (typeof event.cost_usd === "number") {
+      costUsd = event.cost_usd;
+    }
+
+    if (event.type === "system") {
+      if (typeof event.model === "string" && event.model) {
+        model = event.model;
+      }
+      if (!progress) {
+        progress = model ? `Started (${model})` : event.subtype ? `System: ${event.subtype}` : "Started";
+      }
+      notify();
+      return;
+    }
+
+    if (event.type === "assistant") {
+      const msgModel = event.message?.model || event.model;
+      if (typeof msgModel === "string" && msgModel) {
+        model = msgModel;
+      }
+      const content = event.message?.content;
+      if (Array.isArray(content)) {
+        for (const block of content) {
+          if (!block || typeof block !== "object") continue;
+          if (block.type === "text" && typeof block.text === "string" && block.text.length > 0) {
+            partialOutput = partialOutput ? `${partialOutput}\n${block.text}` : block.text;
+            const snippet = summarizeProgressText(block.text);
+            if (snippet) progress = snippet;
+          } else if (block.type === "tool_use" && typeof block.name === "string" && block.name) {
+            progress = `Tool: ${block.name}`;
+          }
+        }
+      }
+      notify();
+      return;
+    }
+
+    if (event.type === "result") {
+      if (typeof event.model === "string" && event.model) {
+        model = event.model;
+      }
+      resultEnvelope = event;
+      return;
+    }
+
+    if (!resultEnvelope && ("is_error" in event || "result" in event || "structured_output" in event)) {
+      resultEnvelope = event;
+    }
+  };
 
   return {
-    result: resultText,
-    sessionId: envelope.session_id || null,
-    structuredOutput,
-    isError: Boolean(envelope.is_error),
-    costUsd: typeof envelope.total_cost_usd === "number" ? envelope.total_cost_usd : null,
-    durationMs: typeof envelope.duration_ms === "number" ? envelope.duration_ms : null,
-    errors: Array.isArray(envelope.errors) ? envelope.errors.map(String).filter(Boolean) : [],
-    subtype: typeof envelope.subtype === "string" ? envelope.subtype : null,
-    terminalReason: typeof envelope.terminal_reason === "string" ? envelope.terminal_reason : null,
-    permissionDenials: Array.isArray(envelope.permission_denials) ? envelope.permission_denials : [],
-    numTurns: typeof envelope.num_turns === "number" ? envelope.num_turns : null,
+    push(chunk) {
+      buffer += chunk;
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        processLine(line);
+      }
+    },
+    flush() {
+      if (buffer.trim()) {
+        processLine(buffer);
+      }
+      buffer = "";
+    },
+    getResult() {
+      if (resultEnvelope) {
+        const extracted = extractEnvelope(resultEnvelope);
+        return {
+          ...extracted,
+          sessionId: extracted.sessionId || sessionId || null,
+          costUsd: extracted.costUsd ?? costUsd,
+          model,
+          partialOutput,
+          progress,
+          hasResultEvent: true,
+        };
+      }
+      return {
+        result: partialOutput,
+        sessionId,
+        structuredOutput: null,
+        isError: false,
+        costUsd,
+        durationMs: null,
+        ...EMPTY_DIAGNOSTICS,
+        model,
+        partialOutput,
+        progress,
+        hasResultEvent: false,
+      };
+    },
   };
 }
 
 /**
  * Run `claude -p --output-format json` with prompt passed on stdin.
  */
-export function runClaude({ prompt, cwd, ...opts }) {
+export function runClaude({ prompt, cwd, onProgress, ...opts }) {
+  const outputFormat = opts.outputFormat || "json";
+  const isStream = outputFormat === "stream-json";
   const bin = resolveClaudeBin();
-  const args = buildClaudeArgs(opts);
+  const args = buildClaudeArgs({ ...opts, outputFormat });
   const inv = buildSpawnInvocation(bin, args);
 
   return new Promise((resolve, reject) => {
@@ -291,11 +494,15 @@ export function runClaude({ prompt, cwd, ...opts }) {
     });
     let stdout = "";
     let stderr = "";
+    const parser = isStream ? createStreamJsonParser(onProgress) : null;
 
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk) => {
       stdout += chunk;
+      if (parser) {
+        parser.push(chunk);
+      }
     });
     child.stderr.on("data", (chunk) => {
       stderr += chunk;
@@ -304,7 +511,25 @@ export function runClaude({ prompt, cwd, ...opts }) {
       reject(new Error(`Failed to start "${bin}": ${err.message}`));
     });
     child.on("close", (code) => {
-      const parsed = parseClaudeJsonOutput(stdout);
+      let parsed;
+      if (parser) {
+        parser.flush();
+        parsed = parser.getResult();
+        if (!parsed.hasResultEvent && !parsed.partialOutput && stdout.trim()) {
+          const fallback = parseClaudeJsonOutput(stdout);
+          parsed = {
+            ...fallback,
+            model: parsed.model,
+            partialOutput: parsed.partialOutput,
+            progress: parsed.progress,
+            sessionId: fallback.sessionId || parsed.sessionId,
+            costUsd: fallback.costUsd ?? parsed.costUsd,
+            hasResultEvent: false,
+          };
+        }
+      } else {
+        parsed = parseClaudeJsonOutput(stdout);
+      }
       if (code !== 0 || parsed.isError) {
         const rawErr =
           parsed.errors.join("; ") ||

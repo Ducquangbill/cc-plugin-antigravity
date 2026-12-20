@@ -235,9 +235,10 @@ export function cancelJob(cwd, jobId) {
     }
   }
 
-  job.status = "cancelled";
-  job.finishedAt = new Date().toISOString();
-  deleteJobHandoff(cwd, job.id);
-  saveJob(cwd, job);
-  return { ok: true, job };
+  const latest = loadJob(cwd, job.id) || job;
+  latest.status = "cancelled";
+  latest.finishedAt = new Date().toISOString();
+  deleteJobHandoff(cwd, latest.id);
+  saveJob(cwd, latest);
+  return { ok: true, job: latest };
 }
