@@ -155,7 +155,8 @@ process.stdin.on("end", () => {
     const receivedArgs = JSON.parse(res.result);
     const schemaIdx = receivedArgs.indexOf("--json-schema");
     assert.ok(schemaIdx >= 0, "missing --json-schema");
-    assert.deepEqual(JSON.parse(receivedArgs[schemaIdx + 1]), schema);
+    const { $schema: _omitted, ...expectedSchema } = schema;
+    assert.deepEqual(JSON.parse(receivedArgs[schemaIdx + 1]), expectedSchema);
 
     const toolsIdx = receivedArgs.indexOf("--disallowedTools");
     assert.ok(toolsIdx >= 0, "missing --disallowedTools");
