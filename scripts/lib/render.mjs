@@ -44,6 +44,17 @@ export function renderReviewStructured(data) {
   return lines.join("\n");
 }
 
+function formatPermissionDenial(entry) {
+  if (typeof entry === "string") return entry;
+  if (!entry || typeof entry !== "object") return String(entry);
+  const tool = entry.tool_name || entry.toolName || entry.tool || "unknown";
+  const detail =
+    entry.reason ||
+    entry.message ||
+    (entry.tool_input !== undefined ? JSON.stringify(entry.tool_input) : "");
+  return detail ? `${tool}: ${detail}` : tool;
+}
+
 export function renderJobResult(job) {
   const lines = [`Job: ${job.id} (${job.kind}) — ${job.status}`];
   if (job.target) lines.push(`Target: ${job.target}`);
@@ -57,13 +68,21 @@ export function renderJobResult(job) {
   lines.push("");
 
   if (job.status === "failed") {
-    lines.push(`Error: ${job.error || "Unknown error"}`);
+    const errText = String(job.error || "Unknown error").replace(/^Error:\s*/i, "");
+    lines.push(`Error: ${errText || "Unknown error"}`);
   } else if (job.status === "running") {
     lines.push("Still running. Check `/claude status` or wait and run `/claude result` again.");
   } else if (job.structuredOutput && typeof job.structuredOutput === "object") {
     lines.push(renderReviewStructured(job.structuredOutput));
   } else {
     lines.push(job.result || "(no output)");
+  }
+
+  if (Array.isArray(job.permissionDenials) && job.permissionDenials.length > 0) {
+    lines.push("", "Permission denials:");
+    for (const denial of job.permissionDenials) {
+      lines.push(`- ${formatPermissionDenial(denial)}`);
+    }
   }
 
   if (job.sessionId) {

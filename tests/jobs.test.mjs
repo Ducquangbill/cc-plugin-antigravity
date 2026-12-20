@@ -31,6 +31,10 @@ process.stdin.on("data", (c) => { stdin += c; });
 process.stdin.on("end", () => {
   const delay = process.env.FAKE_CLAUDE_DELAY_MS ? Number(process.env.FAKE_CLAUDE_DELAY_MS) : 0;
   setTimeout(() => {
+    if (process.env.FAKE_CLAUDE_STDOUT) {
+      process.stdout.write(process.env.FAKE_CLAUDE_STDOUT);
+      process.exit(Number(process.env.FAKE_CLAUDE_EXIT || 1));
+    }
     const resumeIdx = args.indexOf("--resume");
     const resumed = resumeIdx >= 0 ? args[resumeIdx + 1] : null;
     console.log(JSON.stringify({
@@ -113,6 +117,58 @@ test("companion setup, rescue, resume, status, result, and background cancel lif
     assert.equal(fs.existsSync(path.join(stateDir, `${bgInfo.id}.handoff.json`)), false);
     const savedBg = JSON.parse(fs.readFileSync(path.join(stateDir, `${bgInfo.id}.json`), "utf8"));
     assert.equal("prompt" in savedBg, false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("companion persists selected diagnostics and renders errors without duplicate prefix", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cc-plugin-err-e2e-"));
+  const stateDir = path.join(tmp, "state");
+  const fakeBin = createFakeClaude(tmp);
+  const envelope = {
+    type: "result",
+    is_error: true,
+    subtype: "error_max_budget_usd",
+    errors: ["Error: Exceeded budget limit of $0.50"],
+    terminal_reason: "budget_exhausted",
+    permission_denials: [{ tool_name: "Bash", reason: "disallowed in plan mode" }],
+    num_turns: 2,
+    session_id: "fake-err-session",
+    total_cost_usd: 0.51,
+    duration_ms: 1200,
+    usage: { input_tokens: 99999 },
+    extra_raw_field: "must-not-persist",
+  };
+  const env = {
+    CLAUDE_BIN: fakeBin,
+    CLAUDE_PLUGIN_STATE_DIR: stateDir,
+    FAKE_CLAUDE_STDOUT: JSON.stringify(envelope),
+    FAKE_CLAUDE_EXIT: "1",
+  };
+
+  try {
+    const res = runCompanion(["rescue", "expensive task"], env, tmp);
+    assert.equal(res.status, 1);
+    assert.match(res.stdout, /^Error: Exceeded budget limit of \$0\.50$/m);
+    assert.doesNotMatch(res.stdout, /Error:\s*Error:/i);
+    assert.doesNotMatch(res.stdout, /claude exited with code 1/);
+    assert.match(res.stdout, /Permission denials:/);
+    assert.match(res.stdout, /- Bash: disallowed in plan mode/);
+
+    const jsonRes = runCompanion(["result", "--json"], env, tmp);
+    assert.equal(jsonRes.status, 1);
+    const job = JSON.parse(jsonRes.stdout);
+    assert.equal(job.status, "failed");
+    assert.equal(job.error, "Exceeded budget limit of $0.50");
+    assert.deepEqual(job.errors, ["Error: Exceeded budget limit of $0.50"]);
+    assert.equal(job.subtype, "error_max_budget_usd");
+    assert.equal(job.terminalReason, "budget_exhausted");
+    assert.deepEqual(job.permissionDenials, [{ tool_name: "Bash", reason: "disallowed in plan mode" }]);
+    assert.equal(job.numTurns, 2);
+    assert.equal("extra_raw_field" in job, false);
+    assert.equal("usage" in job, false);
+    assert.equal("raw" in job, false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
