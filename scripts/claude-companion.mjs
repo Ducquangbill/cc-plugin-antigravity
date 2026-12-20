@@ -76,6 +76,11 @@ async function executeJob(cwd, job) {
     job.structuredOutput = res.structuredOutput;
     job.sessionId = res.sessionId || job.resume || null;
     job.error = res.error;
+    job.errors = res.errors ?? [];
+    job.subtype = res.subtype ?? null;
+    job.terminalReason = res.terminalReason ?? null;
+    job.permissionDenials = res.permissionDenials ?? [];
+    job.numTurns = res.numTurns ?? null;
     job.costUsd = res.costUsd ?? null;
     job.durationMs = res.durationMs ?? Date.now() - started;
     job.finishedAt = new Date().toISOString();

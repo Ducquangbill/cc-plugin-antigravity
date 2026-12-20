@@ -62,6 +62,26 @@ export function checkClaudeSetup(cwd = process.cwd()) {
   };
 }
 
+function serializeJsonSchema(jsonSchema) {
+  if (typeof jsonSchema === "string") {
+    try {
+      const parsed = JSON.parse(jsonSchema);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const { $schema, ...rest } = parsed;
+        return JSON.stringify(rest);
+      }
+    } catch {
+      return jsonSchema;
+    }
+    return jsonSchema;
+  }
+  if (typeof jsonSchema === "object" && !Array.isArray(jsonSchema)) {
+    const { $schema, ...rest } = jsonSchema;
+    return JSON.stringify(rest);
+  }
+  return JSON.stringify(jsonSchema);
+}
+
 export function buildClaudeArgs({
   model,
   effort,
@@ -94,7 +114,7 @@ export function buildClaudeArgs({
     args.push("--disallowedTools", disallowedTools.join(","));
   }
   if (jsonSchema) {
-    args.push("--json-schema", typeof jsonSchema === "string" ? jsonSchema : JSON.stringify(jsonSchema));
+    args.push("--json-schema", serializeJsonSchema(jsonSchema));
   }
   if (typeof resume === "string" && resume.length > 0) {
     args.push("--resume", resume);
@@ -107,9 +127,16 @@ export function buildClaudeArgs({
 }
 
 export function parseClaudeJsonOutput(stdout) {
+  const emptyDiagnostics = {
+    errors: [],
+    subtype: null,
+    terminalReason: null,
+    permissionDenials: [],
+    numTurns: null,
+  };
   const trimmed = (stdout || "").trim();
   if (!trimmed) {
-    return { result: "", sessionId: null, structuredOutput: null, isError: false };
+    return { result: "", sessionId: null, structuredOutput: null, isError: false, ...emptyDiagnostics };
   }
 
   // Claude --output-format json emits a single JSON object (or occasionally NDJSON lines)
@@ -132,7 +159,7 @@ export function parseClaudeJsonOutput(stdout) {
   }
 
   if (!envelope || typeof envelope !== "object") {
-    return { result: trimmed, sessionId: null, structuredOutput: null, isError: false };
+    return { result: trimmed, sessionId: null, structuredOutput: null, isError: false, ...emptyDiagnostics };
   }
 
   let structuredOutput = envelope.structured_output ?? null;
@@ -156,6 +183,11 @@ export function parseClaudeJsonOutput(stdout) {
     isError: Boolean(envelope.is_error),
     costUsd: typeof envelope.total_cost_usd === "number" ? envelope.total_cost_usd : null,
     durationMs: typeof envelope.duration_ms === "number" ? envelope.duration_ms : null,
+    errors: Array.isArray(envelope.errors) ? envelope.errors.map(String).filter(Boolean) : [],
+    subtype: typeof envelope.subtype === "string" ? envelope.subtype : null,
+    terminalReason: typeof envelope.terminal_reason === "string" ? envelope.terminal_reason : null,
+    permissionDenials: Array.isArray(envelope.permission_denials) ? envelope.permission_denials : [],
+    numTurns: typeof envelope.num_turns === "number" ? envelope.num_turns : null,
   };
 }
 
@@ -185,7 +217,12 @@ export function runClaude({ prompt, cwd, ...opts }) {
     child.on("close", (code) => {
       const parsed = parseClaudeJsonOutput(stdout);
       if (code !== 0 || parsed.isError) {
-        const errMsg = parsed.result || stderr.trim() || `claude exited with code ${code}`;
+        const rawErr =
+          parsed.errors.join("; ") ||
+          parsed.result.trim() ||
+          stderr.trim() ||
+          (parsed.terminalReason ? `Claude failed (${parsed.terminalReason})` : `claude exited with code ${code}`);
+        const errMsg = rawErr.replace(/^Error:\s*/i, "").trim() || `claude exited with code ${code}`;
         resolve({
           ok: false,
           exitCode: code,
