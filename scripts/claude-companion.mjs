@@ -66,6 +66,7 @@ async function executeJob(cwd, job, runtimeInput = {}) {
       jsonSchema: runtimeInput.jsonSchema,
       resume: job.resume,
       maxBudgetUsd: job.maxBudgetUsd,
+      maxTurns: job.maxTurns,
     });
 
     // Re-read in case job was cancelled while running
@@ -281,6 +282,7 @@ async function main() {
       permissionMode: "plan",
       disallowedTools: ["Edit", "Write", "NotebookEdit"],
       maxBudgetUsd: flags.maxBudgetUsd || null,
+      maxTurns: flags.maxTurns || null,
       createdAt: new Date().toISOString(),
     };
 
@@ -324,6 +326,7 @@ async function main() {
       disallowedTools,
       resume: resumeId,
       maxBudgetUsd: flags.maxBudgetUsd || null,
+      maxTurns: flags.maxTurns || null,
       createdAt: new Date().toISOString(),
     };
 
