@@ -7,7 +7,9 @@ import { checkClaudeSetup, runClaude } from "./lib/claude.mjs";
 import { collectReviewContext } from "./lib/git.mjs";
 import {
   cancelJob,
+  consumeJobHandoff,
   createJobId,
+  deleteJobHandoff,
   findLatestJob,
   listJobs,
   loadConfig,
@@ -15,6 +17,7 @@ import {
   saveConfig,
   saveJob,
   spawnBackgroundWorker,
+  writeJobHandoff,
 } from "./lib/jobs.mjs";
 import { renderJobResult, renderSetup, renderStatusList } from "./lib/render.mjs";
 
@@ -45,7 +48,7 @@ function buildReviewPrompt(kind, ctx, focusText) {
   return sections.join("\n\n");
 }
 
-async function executeJob(cwd, job) {
+async function executeJob(cwd, job, runtimeInput = {}) {
   job.status = "running";
   job.pid = process.pid;
   job.startedAt = new Date().toISOString();
@@ -54,13 +57,13 @@ async function executeJob(cwd, job) {
   const started = Date.now();
   try {
     const res = await runClaude({
-      prompt: job.prompt,
+      prompt: runtimeInput.prompt,
       cwd: job.cwd,
       model: job.model,
       effort: job.effort,
       permissionMode: job.permissionMode,
       disallowedTools: job.disallowedTools,
-      jsonSchema: job.jsonSchema,
+      jsonSchema: runtimeInput.jsonSchema,
       resume: job.resume,
       maxBudgetUsd: job.maxBudgetUsd,
       maxTurns: job.maxTurns,
@@ -92,15 +95,27 @@ async function executeJob(cwd, job) {
   }
 }
 
-async function startOrRunJob(cwd, job, background, asJson) {
+async function startOrRunJob(cwd, job, background, asJson, runtimeInput) {
   saveJob(cwd, job);
   if (background) {
-    const pid = spawnBackgroundWorker(__filename, cwd, job.id);
-    job.pid = pid;
-    job.status = "running";
-    saveJob(cwd, job);
+    writeJobHandoff(cwd, job.id, runtimeInput);
+    let pid;
+    try {
+      pid = spawnBackgroundWorker(__filename, cwd, job.id);
+    } catch (err) {
+      deleteJobHandoff(cwd, job.id);
+      throw err;
+    }
+    const current = loadJob(cwd, job.id);
+    let reportedStatus = current?.status || "running";
+    if (!current || current.status === "queued") {
+      job.pid = pid;
+      job.status = "running";
+      saveJob(cwd, job);
+      reportedStatus = "running";
+    }
     if (asJson) {
-      console.log(JSON.stringify({ id: job.id, status: job.status, pid }, null, 2));
+      console.log(JSON.stringify({ id: job.id, status: reportedStatus, pid }, null, 2));
     } else {
       console.log(`Started background job ${job.id} (${job.kind}).`);
       console.log(`Check progress: /claude status`);
@@ -110,7 +125,7 @@ async function startOrRunJob(cwd, job, background, asJson) {
     return 0;
   }
 
-  const finished = await executeJob(cwd, job);
+  const finished = await executeJob(cwd, job, runtimeInput);
   if (asJson) {
     console.log(JSON.stringify(finished, null, 2));
   } else {
@@ -160,8 +175,27 @@ async function main() {
     const jobId = positional[0];
     if (!jobId) throw new Error("Missing job ID for worker");
     const job = loadJob(cwd, jobId);
-    if (!job) throw new Error(`Job not found: ${jobId}`);
-    await executeJob(cwd, job);
+    if (!job) {
+      deleteJobHandoff(cwd, jobId);
+      throw new Error(`Job not found: ${jobId}`);
+    }
+    if (job.status === "cancelled") {
+      deleteJobHandoff(cwd, jobId);
+      return 0;
+    }
+    let handoff;
+    try {
+      handoff = consumeJobHandoff(cwd, jobId);
+    } catch (err) {
+      const latest = loadJob(cwd, jobId);
+      if (latest?.status === "cancelled") return 0;
+      job.status = "failed";
+      job.error = `Missing job handoff data: ${err.message}`;
+      job.finishedAt = new Date().toISOString();
+      saveJob(cwd, job);
+      return 1;
+    }
+    await executeJob(cwd, job, handoff);
     return 0;
   }
 
@@ -247,14 +281,15 @@ async function main() {
       effort: flags.effort || null,
       permissionMode: "plan",
       disallowedTools: ["Edit", "Write", "NotebookEdit"],
-      jsonSchema: schema,
       maxBudgetUsd: flags.maxBudgetUsd || null,
       maxTurns: flags.maxTurns || null,
-      prompt: buildReviewPrompt(command, ctx, focusText),
       createdAt: new Date().toISOString(),
     };
 
-    return startOrRunJob(cwd, job, Boolean(flags.background && !flags.wait), Boolean(flags.json));
+    return startOrRunJob(cwd, job, Boolean(flags.background && !flags.wait), Boolean(flags.json), {
+      prompt: buildReviewPrompt(command, ctx, focusText),
+      jsonSchema: schema,
+    });
   }
 
   if (command === "rescue") {
@@ -292,11 +327,12 @@ async function main() {
       resume: resumeId,
       maxBudgetUsd: flags.maxBudgetUsd || null,
       maxTurns: flags.maxTurns || null,
-      prompt: task,
       createdAt: new Date().toISOString(),
     };
 
-    return startOrRunJob(cwd, job, Boolean(flags.background && !flags.wait), Boolean(flags.json));
+    return startOrRunJob(cwd, job, Boolean(flags.background && !flags.wait), Boolean(flags.json), {
+      prompt: task,
+    });
   }
 
   throw new Error(`Unknown command: ${command}. Run with --help for usage.`);
