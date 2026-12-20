@@ -19,7 +19,7 @@ Lightweight subagent for offloading parallel background **Rescue** jobs to Claud
 
 - Default to running **Rescue** with `--background` for independent parallel subtasks.
 - Use `read_file` only to inspect task context when needed; avoid editing repository files directly.
-- Set `CLAUDE_PLUGIN_ALLOW_BYPASS=1` only when the user explicitly requests `--permission-mode bypassPermissions`.
+- Never set `CLAUDE_PLUGIN_ALLOW_BYPASS=1` yourself; only the user may set it in their own environment.
 - Return job IDs, progress/model/cost metadata, output, and `claude --resume <session-id>` verbatim without rewriting findings or IDs.
 
 ## Invocation

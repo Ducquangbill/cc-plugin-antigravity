@@ -91,7 +91,7 @@ Note: `--resume` accepts an optional UUID session ID. Non-UUID words after `--re
    - Single-block-per-turn via `continuationActive` (prevents stop loops)
    - Diff-hash deduplication skips unchanged working trees
    - `fullyIdle` and top-level conversation guards skip runs while background work or subagents are active
-   - Caps each run at `--max-turns 4`, `120s` internal timeout, and `--max-budget-usd` (default `0.25`), overridable via `--gate-model` and `--gate-max-budget-usd`
+   - Caps each review at `--max-turns 4`, `120s` internal timeout, and `--max-budget-usd` (default `0.25`), overridable via `--gate-model` and `--gate-max-budget-usd`
    - Uses `--no-session-persistence`, structured JSON output (`schemas/stop-review-gate.schema.json`), and fail-open behavior on errors or timeouts
 
 ## Streaming, Cancellation & State
