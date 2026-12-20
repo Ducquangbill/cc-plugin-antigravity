@@ -2,8 +2,8 @@
 
 Default to Antigravity for all work.
 
-Only invoke `claude-rescue` when:
-- The user explicitly asks to use `/claude` or Claude Code.
-- Offloading **parallel** (`--background`), well-scoped, mechanical, independent subtasks (e.g., boilerplate, unit tests from an existing pattern, docs, repetitive multi-file edits) to run concurrently or conserve Antigravity quota.
+When automatically offloading **parallel** (`--background`), well-scoped, mechanical, independent **Rescue** subtasks (boilerplate, unit tests from an existing pattern, docs, repetitive multi-file edits), prefer dispatching the bundled `claude-delegate` subagent (`subagent: true`, `model: flash_lite`).
 
-Do NOT auto-invoke `claude-rescue` for sequential tasks, small edits, routine questions, ambiguous tasks, or complex debugging.
+Direct user invocation of all eight `/claude*` slash commands remains available: `/claude`, `/claude-setup`, `/claude-review`, `/claude-adversarial-review`, `/claude-rescue`, `/claude-status`, `/claude-result`, and `/claude-cancel`.
+
+Only offload automatically when tasks are parallel and independent. Do not auto-invoke `claude-delegate` or `claude-rescue` for sequential tasks, small edits, routine questions, ambiguous tasks, or complex debugging.

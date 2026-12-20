@@ -1,19 +1,21 @@
 ---
 name: claude-adversarial-review
 description: >-
-  Run a steerable read-only adversarial review with Claude Code that challenges
-  design choices, assumptions, tradeoffs, and failure modes. Use for
-  `/claude-adversarial-review` or `/claude adversarial-review`.
+  Steerable read-only Claude Code review challenging design, assumptions, and
+  failure modes (`/claude-adversarial-review`).
 ---
 
 # `/claude-adversarial-review`
 
-Run a steerable challenge review via Claude Code (read-only).
+Run an OAuth-safe read-only challenge review (`--permission-mode plan`, `Bash`/`Edit`/`Write`/`NotebookEdit` denied, `--strict-mcp-config`, `--disable-slash-commands`, `--exclude-dynamic-system-prompt-sections`).
 
-1. Resolve `<plugin_root>` as two directories above this `SKILL.md`.
-2. Execute in the current workspace:
-   ```bash
-   node "<plugin_root>/scripts/claude-companion.mjs" adversarial-review [flags] [focus text...]
-   ```
-   Supported flags: `--base <ref>`, `--background`, `--wait`, `--model <model>`, `--effort <low|medium|high|xhigh|max>`, `--max-budget-usd <amount>`.
-3. Return the verdict, findings, and `claude --resume <session-id>` verbatim.
+Run `../../scripts/claude-companion.mjs` relative to this `SKILL.md` from the workspace directory (forward slashes work in both Unix shells and Windows PowerShell):
+
+```text
+Unix:               node "<skill_dir>/../../scripts/claude-companion.mjs" adversarial-review [flags] [focus text...]
+Windows PowerShell: node "<skill_dir>/../../scripts/claude-companion.mjs" adversarial-review [flags] [focus text...]
+```
+
+Flags: `--base <ref>`, `--background`, `--wait`, `--model <model>`, `--effort <low|medium|high|xhigh|max>`, `--max-budget-usd <amount>`, `--max-turns <n>`, `--cwd <path>`, `--json`.
+
+Return the verdict, findings, and `claude --resume <session-id>` verbatim.
