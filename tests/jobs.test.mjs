@@ -173,3 +173,250 @@ test("companion persists selected diagnostics and renders errors without duplica
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+function createStreamFakeClaude(dir) {
+  const jsPath = path.join(dir, "fake-stream-claude.mjs");
+  fs.writeFileSync(
+    jsPath,
+    `#!/usr/bin/env node
+import fs from "node:fs";
+const args = process.argv.slice(2);
+if (args[0] === "--version") {
+  console.log(process.env.FAKE_CLAUDE_VERSION || "2.1.259 (Claude Code)");
+  process.exit(0);
+}
+if (args[0] === "auth" && args[1] === "status") {
+  console.log(JSON.stringify({ loggedIn: true, authMethod: "oauth_token" }));
+  process.exit(0);
+}
+if (process.env.FAKE_ARGS_FILE) {
+  fs.writeFileSync(process.env.FAKE_ARGS_FILE, JSON.stringify(args), "utf8");
+}
+const getFlag = (name) => {
+  const i = args.indexOf(name);
+  return i >= 0 ? args[i + 1] : null;
+};
+const sessionId = getFlag("--resume") || getFlag("--session-id") || "${FAKE_SESSION_ID}";
+let stdin = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (c) => { stdin += c; });
+process.stdin.on("end", () => {
+  if (process.env.FAKE_STREAM_MODE === "live-hang") {
+    process.stdout.write(JSON.stringify({
+      type: "system",
+      subtype: "init",
+      model: "claude-sonnet-4-5",
+      session_id: sessionId,
+    }) + "\\n");
+    process.stdout.write(JSON.stringify({
+      type: "assistant",
+      session_id: sessionId,
+      total_cost_usd: 0.015,
+      message: {
+        model: "claude-sonnet-4-5",
+        content: [
+          { type: "text", text: "Partial work on auth.mjs" },
+          { type: "tool_use", name: "Edit", input: { file_path: "auth.mjs" } },
+        ],
+      },
+    }) + "\\n");
+    setTimeout(() => process.exit(0), 15000);
+    return;
+  }
+  if (process.env.FAKE_STREAM_MODE === "fail-no-result") {
+    process.stdout.write(JSON.stringify({
+      type: "assistant",
+      session_id: sessionId,
+      message: {
+        model: "claude-sonnet-4-5",
+        content: [{ type: "text", text: "Crashed after partial progress" }],
+      },
+    }) + "\\n");
+    process.exit(1);
+    return;
+  }
+  process.stdout.write(JSON.stringify({
+    type: "system",
+    subtype: "init",
+    model: "claude-sonnet-4-5",
+    session_id: sessionId,
+  }) + "\\n");
+  process.stdout.write(JSON.stringify({
+    type: "assistant",
+    session_id: sessionId,
+    message: {
+      model: "claude-sonnet-4-5",
+      content: [{ type: "text", text: "Working on task" }],
+    },
+  }) + "\\n");
+  process.stdout.write(JSON.stringify({
+    type: "result",
+    is_error: false,
+    subtype: "success",
+    session_id: sessionId,
+    total_cost_usd: 0.02,
+    duration_ms: 55,
+    num_turns: 2,
+    result: "Done: " + stdin.trim(),
+  }) + "\\n");
+});
+`,
+    "utf8",
+  );
+  if (process.platform === "win32") {
+    const cmdPath = path.join(dir, "fake-stream-claude.cmd");
+    fs.writeFileSync(cmdPath, `@echo off\r\n"${process.execPath}" "${jsPath}" %*\r\n`, "utf8");
+    return cmdPath;
+  }
+  fs.chmodSync(jsPath, 0o755);
+  return jsPath;
+}
+
+function waitForCondition(fn, timeoutMs = 5000, intervalMs = 40) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (fn()) return true;
+    const waitUntil = Date.now() + intervalMs;
+    while (Date.now() < waitUntil) {
+    }
+  }
+  return false;
+}
+
+test("rescue pre-assigns UUID session-id and name, forwards opt-in flags, and omits --session-id on resume", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cc-plugin-rsc-flags-"));
+  const stateDir = path.join(tmp, "state");
+  const argsFile = path.join(tmp, "args.json");
+  const fakeBin = createStreamFakeClaude(tmp);
+  const env = {
+    CLAUDE_BIN: fakeBin,
+    CLAUDE_PLUGIN_STATE_DIR: stateDir,
+    FAKE_ARGS_FILE: argsFile,
+    FAKE_CLAUDE_VERSION: "2.1.258 (Claude Code)",
+  };
+  const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  try {
+    const res1 = runCompanion(
+      [
+        "rescue",
+        "--allowedTools",
+        "Bash(npm test),Read",
+        "--max-turns",
+        "4",
+        "--worktree",
+        "--json",
+        "apply fix",
+      ],
+      env,
+      tmp,
+    );
+    assert.equal(res1.status, 0, res1.stderr);
+    const job1 = JSON.parse(res1.stdout);
+    const args1 = JSON.parse(fs.readFileSync(argsFile, "utf8"));
+
+    assert.match(job1.sessionId, uuidRe);
+    assert.ok(args1.includes("--output-format") && args1[args1.indexOf("--output-format") + 1] === "stream-json");
+    assert.ok(args1.includes("--verbose"));
+    assert.equal(args1[args1.indexOf("--session-id") + 1], job1.sessionId);
+    assert.equal(args1[args1.indexOf("--name") + 1], `agy:${job1.id}`);
+    assert.equal(args1[args1.indexOf("--allowedTools") + 1], "Bash(npm test),Read");
+    assert.equal(args1[args1.indexOf("--max-turns") + 1], "4");
+    assert.ok(args1.includes("--worktree"));
+    assert.equal(args1.includes("--permission-prompts"), false);
+
+    const res2 = runCompanion(
+      ["rescue", "--resume", job1.sessionId, "--fork-session", "--json", "follow up"],
+      { ...env, FAKE_CLAUDE_VERSION: "2.1.259 (Claude Code)" },
+      tmp,
+    );
+    assert.equal(res2.status, 0, res2.stderr);
+    const job2 = JSON.parse(res2.stdout);
+    const args2 = JSON.parse(fs.readFileSync(argsFile, "utf8"));
+
+    assert.equal(job2.sessionId, job1.sessionId);
+    assert.equal(args2.includes("--session-id"), false);
+    assert.equal(args2[args2.indexOf("--resume") + 1], job1.sessionId);
+    assert.equal(args2[args2.indexOf("--name") + 1], `agy:${job2.id}`);
+    assert.ok(args2.includes("--fork-session"));
+    assert.equal(args2[args2.indexOf("--permission-prompts") + 1], "none");
+
+    const res3 = runCompanion(
+      ["rescue", "--json", "check newer cli"],
+      { ...env, FAKE_CLAUDE_VERSION: "2.1.353", FAKE_STREAM_MODE: "fail-no-result" },
+      tmp,
+    );
+    assert.equal(res3.status, 1);
+    const job3 = JSON.parse(res3.stdout);
+    const args3 = JSON.parse(fs.readFileSync(argsFile, "utf8"));
+    assert.equal(args3[args3.indexOf("--permission-prompts") + 1], "none");
+    assert.match(job3.sessionId, uuidRe);
+    assert.match(job3.result, /Crashed after partial progress/);
+    assert.equal(job3.partialOutput, "Crashed after partial progress");
+    const renderedFail = runCompanion(["result", job3.id], env, tmp);
+    assert.match(renderedFail.stdout, new RegExp(`claude --resume ${job3.sessionId}`));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("background rescue persists live stream-json progress and cancel preserves partialOutput and sessionId", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cc-plugin-rsc-stream-"));
+  const stateDir = path.join(tmp, "state");
+  const fakeBin = createStreamFakeClaude(tmp);
+  const env = {
+    CLAUDE_BIN: fakeBin,
+    CLAUDE_PLUGIN_STATE_DIR: stateDir,
+    FAKE_STREAM_MODE: "live-hang",
+    FAKE_CLAUDE_VERSION: "2.1.259 (Claude Code)",
+  };
+
+  let bgId = null;
+  try {
+    const bg = runCompanion(["rescue", "--background", "--json", "long refactor"], env, tmp);
+    assert.equal(bg.status, 0, bg.stderr);
+    const bgInfo = JSON.parse(bg.stdout);
+    bgId = bgInfo.id;
+    assert.equal(bgInfo.status, "running");
+
+    const jobPath = path.join(stateDir, `${bgInfo.id}.json`);
+    const sawProgress = waitForCondition(() => {
+      try {
+        const job = JSON.parse(fs.readFileSync(jobPath, "utf8"));
+        return Boolean(job.progress && job.partialOutput && job.model && typeof job.costUsd === "number");
+      } catch {
+        return false;
+      }
+    }, 5000, 40);
+    assert.equal(sawProgress, true, "expected live stream-json progress to be persisted");
+
+    const status = runCompanion(["status"], env, tmp);
+    assert.equal(status.status, 0, status.stderr);
+    assert.match(status.stdout, /claude-sonnet-4-5/);
+    assert.match(status.stdout, /\$0\.0150/);
+    assert.match(status.stdout, /Tool: Edit/);
+
+    const savedBeforeCancel = JSON.parse(fs.readFileSync(jobPath, "utf8"));
+    const cancel = runCompanion(["cancel", bgInfo.id], env, tmp);
+    assert.equal(cancel.status, 0, cancel.stderr);
+    bgId = null;
+    assert.equal(fs.existsSync(path.join(stateDir, `${bgInfo.id}.handoff.json`)), false);
+
+    const savedAfterCancel = JSON.parse(fs.readFileSync(jobPath, "utf8"));
+    assert.equal(savedAfterCancel.status, "cancelled");
+    assert.equal(savedAfterCancel.sessionId, savedBeforeCancel.sessionId);
+    assert.equal(savedAfterCancel.partialOutput, "Partial work on auth.mjs");
+    assert.equal(savedAfterCancel.model, "claude-sonnet-4-5");
+    assert.equal(savedAfterCancel.costUsd, 0.015);
+
+    const result = runCompanion(["result", bgInfo.id], env, tmp);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Partial work on auth\.mjs/);
+    assert.match(result.stdout, new RegExp(`claude --resume ${savedBeforeCancel.sessionId}`));
+  } finally {
+    if (bgId) {
+      runCompanion(["cancel", bgId], env, tmp);
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

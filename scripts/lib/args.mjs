@@ -2,6 +2,7 @@ export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 export const MODEL_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/;
 export const MAX_BUDGET_RE = /^\d+(\.\d+)?$/;
 export const MAX_TURNS_RE = /^[1-9]\d*$/;
+const UNSAFE_ALLOWED_TOOLS_RE = /[;|&<>`$\r\n]/;
 
 const VALUE_FLAGS = new Set([
   "--base",
@@ -11,6 +12,8 @@ const VALUE_FLAGS = new Set([
   "--cwd",
   "--max-budget-usd",
   "--max-turns",
+  "--allowedTools",
+  "--allowed-tools",
 ]);
 
 const BOOL_FLAGS = new Set([
@@ -18,6 +21,8 @@ const BOOL_FLAGS = new Set([
   "--wait",
   "--fresh",
   "--readonly",
+  "--worktree",
+  "--fork-session",
   "--enable-review-gate",
   "--disable-review-gate",
   "--json",
@@ -56,10 +61,20 @@ export function validateMaxTurns(value) {
   return str;
 }
 
+export function validateAllowedTools(value) {
+  if (typeof value !== "string" || value.trim().length === 0 || UNSAFE_ALLOWED_TOOLS_RE.test(value)) {
+    throw new Error(
+      `Invalid --allowedTools "${value}". Expected a non-empty value without shell control characters.`,
+    );
+  }
+  return value.trim();
+}
+
 function validateValueFlag(flag, val) {
   if (flag === "--model") return validateModel(val);
   if (flag === "--max-budget-usd") return validateMaxBudgetUsd(val);
   if (flag === "--max-turns") return validateMaxTurns(val);
+  if (flag === "--allowedTools" || flag === "--allowed-tools") return validateAllowedTools(val);
   return val;
 }
 
