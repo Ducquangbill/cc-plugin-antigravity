@@ -1,7 +1,25 @@
 {
-  "name": "claude",
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "cc-plugin-antigravity",
+  "displayName": "CC Plugin for Antigravity",
   "version": "0.1.0",
-  "description": "Use Claude Code from Antigravity for code reviews, adversarial reviews, and task delegation.",
+  "description": "Use Claude Code CLI from Antigravity for read-only reviews, adversarial reviews, Stop Review Gate checks, and parallel background Rescue jobs.",
+  "author": "Ducquangbill",
+  "license": "MIT",
+  "homepage": "https://github.com/Ducquangbill/cc-plugin-antigravity",
+  "repository": "https://github.com/Ducquangbill/cc-plugin-antigravity",
   "logo": "assets/logo.svg",
-  "repository": "https://github.com/Ducquangbill/cc-plugin-antigravity"
+  "keywords": [
+    "claude",
+    "claude-code",
+    "antigravity",
+    "code-review",
+    "adversarial-review",
+    "delegation"
+  ],
+  "suggestedPrompts": [
+    "/claude-review",
+    "/claude-adversarial-review --base main check for race conditions and security gaps",
+    "/claude-rescue --background add unit tests following the existing pattern"
+  ]
 }
