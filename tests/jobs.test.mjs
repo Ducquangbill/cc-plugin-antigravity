@@ -108,6 +108,9 @@ test("companion setup, rescue, resume, status, result, and background cancel lif
     const cancel = runCompanion(["cancel", bgInfo.id], env, tmp);
     assert.equal(cancel.status, 0, cancel.stderr);
     assert.match(cancel.stdout, /Cancelled job/);
+    assert.equal(fs.existsSync(path.join(stateDir, `${bgInfo.id}.handoff.json`)), false);
+    const savedBg = JSON.parse(fs.readFileSync(path.join(stateDir, `${bgInfo.id}.json`), "utf8"));
+    assert.equal("prompt" in savedBg, false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
