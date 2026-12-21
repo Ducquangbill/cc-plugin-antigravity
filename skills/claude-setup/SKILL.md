@@ -17,15 +17,15 @@ Windows PowerShell: node "<skill_dir>/../../scripts/claude-companion.mjs" setup 
 ## Flags
 
 - `--enable-review-gate` / `--disable-review-gate`: toggle the Stop Review Gate hook
-- `--gate-model <model>`: model override for Stop Review Gate runs
-- `--gate-max-budget-usd <amount>`: spend cap per gate run (default: `0.25`)
+- `--gate-model <model>`: model override for Stop Review Gate checks
+- `--gate-max-budget-usd <amount>`: spend cap per gate check (default: `0.25`)
 - `--cwd <path>`, `--json`
 
 ## Stop Review Gate Guardrails
 
 - Runs with `--max-turns 4`, `120s` timeout, and structured JSON output.
 - Diff-hash deduplication skips unchanged working trees.
-- `fullyIdle` + subagent guard skips runs while background work or subagents are active.
+- `fullyIdle` + subagent guard skips checks while background work or subagents are active.
 - `continuationActive` allows at most one block per turn to prevent stop loops.
 - Uses OAuth-safe read-only isolation (`plan` mode, `Bash` and edit tools denied).
 

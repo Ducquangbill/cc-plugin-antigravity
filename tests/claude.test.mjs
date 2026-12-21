@@ -289,6 +289,27 @@ test("runClaude prioritizes error sources and strips leading Error: prefix", asy
 
     const fromExit = await invoke("", "", "2");
     assert.equal(fromExit.error, "claude exited with code 2");
+
+    const streamLine = JSON.stringify({
+      type: "assistant",
+      session_id: VALID_UUID,
+      message: {
+        model: "claude-sonnet-4-5",
+        content: [{ type: "text", text: "Partial assistant prose" }],
+      },
+    });
+    process.env.FAKE_STDOUT = `${streamLine}\n`;
+    process.env.FAKE_STDERR = "Error: real stderr failure\n";
+    process.env.FAKE_EXIT = "1";
+    const fromStreamCrash = await runClaude({
+      prompt: "hi",
+      cwd: tmp,
+      outputFormat: "stream-json",
+    });
+    assert.equal(fromStreamCrash.ok, false);
+    assert.equal(fromStreamCrash.hasResultEvent, false);
+    assert.equal(fromStreamCrash.error, "real stderr failure");
+    assert.equal(fromStreamCrash.partialOutput, "Partial assistant prose");
   } finally {
     if (prevBin === undefined) delete process.env.CLAUDE_BIN;
     else process.env.CLAUDE_BIN = prevBin;

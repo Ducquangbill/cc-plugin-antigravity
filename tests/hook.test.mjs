@@ -132,6 +132,10 @@ test("stop-review-gate hook enforces all skip guards without invoking Claude", (
       {},
     );
     assert.deepEqual(
+      runHook({ cwd: repoDir, terminationReason: "NO_TOOL_CALL", continuationActive: false }, baseEnv, repoDir),
+      {},
+    );
+    assert.deepEqual(
       runHook({ cwd: repoDir, terminationReason: "NO_TOOL_CALL", continuationActive: true, fullyIdle: true }, baseEnv, repoDir),
       {},
     );

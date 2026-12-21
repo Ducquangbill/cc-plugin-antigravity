@@ -21,6 +21,14 @@ const ALLOWED_PERMISSION_MODES = new Set([
   "manual",
 ]);
 
+export const REVIEW_ISOLATION_OPTS = {
+  permissionMode: "plan",
+  disallowedTools: ["Bash", "Edit", "Write", "NotebookEdit"],
+  strictMcpConfig: true,
+  disableSlashCommands: true,
+  excludeDynamicSystemPromptSections: true,
+};
+
 function isExistingFile(filePath) {
   try {
     return fs.statSync(filePath).isFile();
@@ -29,12 +37,9 @@ function isExistingFile(filePath) {
   }
 }
 
-export function resolveClaudeBin(env = process.env, platform = process.platform) {
-  if (env.CLAUDE_BIN) {
-    return env.CLAUDE_BIN;
-  }
+export function resolveBinOnPath(baseName, env = process.env, platform = process.platform) {
   if (platform !== "win32") {
-    return "claude";
+    return baseName;
   }
   const rawPath = env.PATH ?? env.Path ?? "";
   const dirs = rawPath
@@ -42,7 +47,7 @@ export function resolveClaudeBin(env = process.env, platform = process.platform)
     .map((entry) => entry.trim().replace(/^"(.*)"$/, "$1"))
     .filter(Boolean);
 
-  for (const candidates of [["claude.exe"], ["claude.cmd", "claude.bat"]]) {
+  for (const candidates of [[`${baseName}.exe`], [`${baseName}.cmd`, `${baseName}.bat`]]) {
     for (const dir of dirs) {
       for (const name of candidates) {
         const candidate = path.win32.join(dir, name);
@@ -53,7 +58,14 @@ export function resolveClaudeBin(env = process.env, platform = process.platform)
     }
   }
 
-  return "claude";
+  return baseName;
+}
+
+export function resolveClaudeBin(env = process.env, platform = process.platform) {
+  if (env.CLAUDE_BIN) {
+    return env.CLAUDE_BIN;
+  }
+  return resolveBinOnPath("claude", env, platform);
 }
 
 const CMD_META_RE = /([()\][%!^"`<>&|;, *?])/g;
@@ -620,9 +632,10 @@ export function runClaude({ prompt, cwd, onProgress, timeoutMs, ...opts }) {
         parsed = parseClaudeJsonOutput(stdout);
       }
       if (code !== 0 || parsed.isError) {
+        const resultErr = !parser || parsed.hasResultEvent ? parsed.result.trim() : "";
         const rawErr =
           parsed.errors.join("; ") ||
-          parsed.result.trim() ||
+          resultErr ||
           stderr.trim() ||
           (parsed.terminalReason ? `Claude failed (${parsed.terminalReason})` : `claude exited with code ${code}`);
         const errMsg = rawErr.replace(/^Error:\s*/i, "").trim() || `claude exited with code ${code}`;

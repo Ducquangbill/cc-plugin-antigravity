@@ -45,7 +45,7 @@ Invoke via `/claude <subcommand>` or the dedicated `/claude-*` skills:
 /claude review --base main --background
 /claude adversarial-review --base main check for race conditions and auth flaws
 /claude rescue investigate why the integration tests fail
-/claude rescue --resume apply the top fix from the last run
+/claude rescue --resume apply the top fix from the last Rescue
 /claude rescue --resume 550e8400-e29b-41d4-a716-446655440000 continue the refactor
 /claude rescue --background --worktree --allowedTools "Bash,Read,Edit,Write" --max-turns 8 add unit tests
 /claude rescue --model opus --effort high --readonly audit error handling
@@ -66,7 +66,7 @@ Invoke via `/claude <subcommand>` or the dedicated `/claude-*` skills:
 | `/claude result [id]` | Show final or partial output, permission denials, metadata, and `claude --resume <session-id>` command |
 | `/claude cancel [id]` | Cancel a running background job while preserving partial output and its pre-assigned session ID |
 
-Common flags: `--model <model>`, `--effort <low|medium|high|xhigh|max>`, `--max-budget-usd <amount>`, `--max-turns <n>`, `--background`, `--wait`, `--cwd <path>`, `--json`.
+Common flags: `--model <model>`, `--effort <low|medium|high|xhigh|max>`, `--max-budget-usd <amount>`, `--background`, `--wait`, `--cwd <path>`, `--json`.
 
 Note: `--resume` accepts an optional UUID session ID. Non-UUID words after `--resume` are treated as task text and resume the latest **Rescue** **Claude Session**.
 
@@ -96,7 +96,7 @@ Note: `--resume` accepts an optional UUID session ID. Non-UUID words after `--re
 
 ## Streaming, Cancellation & State
 
-- **Live progress**: **Rescue** runs pre-assign a UUID `--session-id` with `--name agy:<jobId>` and stream `--output-format stream-json` events so `/claude status` shows live `progress`, `model`, and `cost`.
+- **Live progress**: **Rescue** jobs pre-assign a UUID `--session-id` with `--name agy:<jobId>` and stream `--output-format stream-json` events so `/claude status` shows live `progress`, `model`, and `cost`.
 - **Resumable cancel**: `/claude cancel` stops the worker while preserving partial output and the pre-assigned session ID for `/claude result` or `/claude rescue --resume <uuid>`.
 - **Permission prompts**: On Claude Code `>=2.1.259`, **Rescue** passes `--permission-prompts none` automatically.
 - **Persistent workspace state**: Stored in the OS user-data directory (`%LOCALAPPDATA%\cc-plugin-antigravity` on Windows, `$XDG_DATA_HOME/cc-plugin-antigravity` or `~/.local/share/cc-plugin-antigravity` on Unix), keyed by canonical Git root (override with `CLAUDE_PLUGIN_STATE_DIR`).

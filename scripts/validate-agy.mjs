@@ -1,41 +1,8 @@
 import { spawnSync } from "node:child_process";
-import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildSpawnInvocation } from "./lib/claude.mjs";
+import { buildSpawnInvocation, resolveBinOnPath } from "./lib/claude.mjs";
 import { validatePlugin } from "./validate-plugin.mjs";
-
-function isExistingFile(filePath) {
-  try {
-    return fs.statSync(filePath).isFile();
-  } catch {
-    return false;
-  }
-}
-
-function resolveAgyBin(env = process.env, platform = process.platform) {
-  if (platform !== "win32") {
-    return "agy";
-  }
-  const rawPath = env.PATH ?? env.Path ?? "";
-  const dirs = rawPath
-    .split(";")
-    .map((entry) => entry.trim().replace(/^"(.*)"$/, "$1"))
-    .filter(Boolean);
-
-  for (const candidates of [["agy.exe"], ["agy.cmd", "agy.bat"]]) {
-    for (const dir of dirs) {
-      for (const name of candidates) {
-        const candidate = path.win32.join(dir, name);
-        if (isExistingFile(candidate)) {
-          return candidate;
-        }
-      }
-    }
-  }
-
-  return "agy";
-}
 
 const ROOT_AGENTS_WARNING_RE = /never loaded:\s*plugins load rules only from rules\//i;
 
@@ -62,7 +29,7 @@ function runValidateAgy(rootDir) {
     return 1;
   }
 
-  const bin = resolveAgyBin();
+  const bin = resolveBinOnPath("agy");
   const inv = buildSpawnInvocation(bin, ["plugin", "validate", "--json", "."]);
   const res = spawnSync(inv.command, inv.args, {
     cwd: rootDir,

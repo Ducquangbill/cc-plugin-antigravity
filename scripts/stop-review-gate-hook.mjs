@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { runClaude } from "./lib/claude.mjs";
+import { REVIEW_ISOLATION_OPTS, runClaude } from "./lib/claude.mjs";
 import { collectReviewContext } from "./lib/git.mjs";
 import { loadConfig, saveConfig } from "./lib/jobs.mjs";
 
@@ -48,7 +48,7 @@ async function main() {
     return;
   }
 
-  if (input.fullyIdle === false) {
+  if (input.fullyIdle !== true) {
     emit({});
     return;
   }
@@ -100,11 +100,7 @@ async function main() {
     const res = await runClaude({
       prompt: sections.join("\n\n"),
       cwd: ctx.root,
-      permissionMode: "plan",
-      disallowedTools: ["Bash", "Edit", "Write", "NotebookEdit"],
-      strictMcpConfig: true,
-      disableSlashCommands: true,
-      excludeDynamicSystemPromptSections: true,
+      ...REVIEW_ISOLATION_OPTS,
       noSessionPersistence: true,
       maxTurns: 4,
       maxBudgetUsd: config.gateMaxBudgetUsd ?? 0.25,

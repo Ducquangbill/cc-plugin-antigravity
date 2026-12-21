@@ -16,6 +16,6 @@ Unix:               node "<skill_dir>/../../scripts/claude-companion.mjs" review
 Windows PowerShell: node "<skill_dir>/../../scripts/claude-companion.mjs" review [flags]
 ```
 
-Flags: `--base <ref>`, `--background`, `--wait`, `--model <model>`, `--effort <low|medium|high|xhigh|max>`, `--max-budget-usd <amount>`, `--max-turns <n>`, `--cwd <path>`, `--json`.
+Flags: `--base <ref>`, `--background`, `--wait`, `--model <model>`, `--effort <low|medium|high|xhigh|max>`, `--max-budget-usd <amount>`, `--cwd <path>`, `--json`.
 
 Return the verdict, findings, and `claude --resume <session-id>` verbatim.

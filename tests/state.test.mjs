@@ -240,8 +240,10 @@ test("saveJob prunes job files beyond 50 newest while preserving config.json and
 
     for (let i = 1; i <= 54; i += 1) {
       const ts = new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString();
+      const id = `rsc-${String(i).padStart(3, "0")}`;
+      fs.writeFileSync(path.join(stateDir, `${id}.pid`), "12345", "utf8");
       saveJob(tmp, {
-        id: `rsc-${String(i).padStart(3, "0")}`,
+        id,
         kind: "rescue",
         status: "completed",
         cwd: tmp,
@@ -259,6 +261,8 @@ test("saveJob prunes job files beyond 50 newest while preserving config.json and
     assert.equal(jobFiles.includes("rsc-active.json"), true);
     assert.equal(jobFiles.includes("rsc-001.json"), false);
     assert.equal(jobFiles.includes("rsc-005.json"), false);
+    assert.equal(fs.existsSync(path.join(stateDir, "rsc-001.pid")), false);
+    assert.equal(fs.existsSync(path.join(stateDir, "rsc-005.pid")), false);
     assert.equal(jobFiles.includes("rsc-006.json"), true);
     assert.equal(jobFiles.includes("rsc-054.json"), true);
   } finally {
@@ -347,6 +351,78 @@ await import(${JSON.stringify(companionUrl)});
     assert.equal(saved.result, "fast done");
     assert.equal(fs.existsSync(path.join(stateDir, `${output.id}.handoff.json`)), false);
   } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("parent never writes job JSON after spawnBackgroundWorker and cancelJob/listJobs use pid file for queued jobs", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cc-plugin-pid-"));
+  const stateDir = path.join(tmp, "state");
+  const runnerPath = path.join(tmp, "queued-runner.mjs");
+  const companionUrl = new URL("../scripts/claude-companion.mjs", import.meta.url).href;
+
+  fs.writeFileSync(
+    runnerPath,
+    `import childProcess from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+
+childProcess.spawn = () => ({ pid: 99999999, unref() {} });
+syncBuiltinESMExports();
+
+process.argv = [process.execPath, ${JSON.stringify(COMPANION)}, "rescue", "--background", "--json", "queued task"];
+await import(${JSON.stringify(companionUrl)});
+`,
+    "utf8",
+  );
+
+  const prevState = process.env.CLAUDE_PLUGIN_STATE_DIR;
+  process.env.CLAUDE_PLUGIN_STATE_DIR = stateDir;
+
+  try {
+    const res = spawnSync(process.execPath, [runnerPath], {
+      cwd: tmp,
+      env: { ...process.env, CLAUDE_PLUGIN_STATE_DIR: stateDir },
+      encoding: "utf8",
+      windowsHide: true,
+    });
+    assert.equal(res.status, 0, res.stderr);
+    const output = JSON.parse(res.stdout);
+    assert.equal(output.status, "running");
+    assert.equal(output.pid, 99999999);
+
+    const jobPath = path.join(stateDir, `${output.id}.json`);
+    const pidPath = path.join(stateDir, `${output.id}.pid`);
+    const handoffPath = path.join(stateDir, `${output.id}.handoff.json`);
+
+    const savedQueued = JSON.parse(fs.readFileSync(jobPath, "utf8"));
+    assert.equal(savedQueued.status, "queued");
+    assert.equal(savedQueued.pid, undefined);
+    assert.equal(fs.readFileSync(pidPath, "utf8").trim(), "99999999");
+
+    const cancelled = cancelJob(tmp, output.id);
+    assert.equal(cancelled.ok, true);
+    assert.equal(cancelled.job.status, "cancelled");
+    assert.equal(fs.existsSync(pidPath), false);
+    assert.equal(fs.existsSync(handoffPath), false);
+
+    saveJob(tmp, {
+      id: "rsc-dead-queued",
+      kind: "rescue",
+      status: "queued",
+      cwd: tmp,
+      target: "dead queued",
+      createdAt: new Date().toISOString(),
+    });
+    const deadPidPath = path.join(stateDir, "rsc-dead-queued.pid");
+    fs.writeFileSync(deadPidPath, "99999998", "utf8");
+
+    const listed = listJobs(tmp);
+    const deadJob = listed.find((j) => j.id === "rsc-dead-queued");
+    assert.equal(deadJob.status, "failed");
+    assert.equal(fs.existsSync(deadPidPath), false);
+  } finally {
+    if (prevState === undefined) delete process.env.CLAUDE_PLUGIN_STATE_DIR;
+    else process.env.CLAUDE_PLUGIN_STATE_DIR = prevState;
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

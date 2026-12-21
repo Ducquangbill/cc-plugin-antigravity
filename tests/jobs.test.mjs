@@ -16,6 +16,7 @@ function createFakeClaude(dir) {
   fs.writeFileSync(
     jsPath,
     `#!/usr/bin/env node
+import fs from "node:fs";
 const args = process.argv.slice(2);
 if (args[0] === "--version") {
   console.log("2.1.0 (Fake Claude)");
@@ -29,6 +30,9 @@ let stdin = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (c) => { stdin += c; });
 process.stdin.on("end", () => {
+  if (process.env.FAKE_CLAUDE_STARTED_FILE) {
+    fs.writeFileSync(process.env.FAKE_CLAUDE_STARTED_FILE, String(process.pid), "utf8");
+  }
   const delay = process.env.FAKE_CLAUDE_DELAY_MS ? Number(process.env.FAKE_CLAUDE_DELAY_MS) : 0;
   setTimeout(() => {
     if (process.env.FAKE_CLAUDE_STDOUT) {
@@ -102,14 +106,16 @@ test("companion setup, rescue, resume, status, result, and background cancel lif
     assert.match(result.stdout, /follow up/);
 
     // background job + cancel
+    const startedFile = path.join(tmp, "fake-claude.started");
     const bg = runCompanion(
       ["rescue", "--background", "--json", "slow task"],
-      { ...env, FAKE_CLAUDE_DELAY_MS: "10000" },
+      { ...env, FAKE_CLAUDE_DELAY_MS: "10000", FAKE_CLAUDE_STARTED_FILE: startedFile },
       tmp,
     );
     assert.equal(bg.status, 0, bg.stderr);
     const bgInfo = JSON.parse(bg.stdout);
     assert.equal(bgInfo.status, "running");
+    assert.equal(waitForCondition(() => fs.existsSync(startedFile)), true);
 
     const cancel = runCompanion(["cancel", bgInfo.id], env, tmp);
     assert.equal(cancel.status, 0, cancel.stderr);
@@ -441,6 +447,25 @@ test("rescue --permission-mode bypassPermissions --background exits non-zero wit
     assert.match(res.stderr, /CLAUDE_PLUGIN_ALLOW_BYPASS=1/);
     const entries = fs.existsSync(stateDir) ? fs.readdirSync(stateDir) : [];
     assert.deepEqual(entries, []);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("review and adversarial-review reject --max-turns", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cc-plugin-max-turns-"));
+  const stateDir = path.join(tmp, "state");
+  const fakeBin = createFakeClaude(tmp);
+  const env = { CLAUDE_BIN: fakeBin, CLAUDE_PLUGIN_STATE_DIR: stateDir };
+
+  try {
+    const rev = runCompanion(["review", "--max-turns", "2"], env, tmp);
+    assert.notEqual(rev.status, 0);
+    assert.match(rev.stderr, /--max-turns is only supported for rescue/);
+
+    const adv = runCompanion(["adversarial-review", "--max-turns", "2", "check auth"], env, tmp);
+    assert.notEqual(adv.status, 0);
+    assert.match(adv.stderr, /--max-turns is only supported for rescue/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

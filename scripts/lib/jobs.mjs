@@ -57,12 +57,16 @@ export function loadConfig(cwd) {
   }
 }
 
+function writeFileAtomic(file, content, options = "utf8") {
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, content, options);
+  fs.renameSync(tmp, file);
+}
+
 export function saveConfig(cwd, patch) {
   const next = { ...loadConfig(cwd), ...patch };
   const file = path.join(getStateDir(cwd), "config.json");
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(next, null, 2), "utf8");
-  fs.renameSync(tmp, file);
+  writeFileAtomic(file, JSON.stringify(next, null, 2), "utf8");
   return next;
 }
 
@@ -84,10 +88,34 @@ export function handoffFilePath(cwd, jobId) {
 
 export function writeJobHandoff(cwd, jobId, payload) {
   const file = handoffFilePath(cwd, jobId);
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(payload), { encoding: "utf8", mode: 0o600 });
-  fs.renameSync(tmp, file);
+  writeFileAtomic(file, JSON.stringify(payload), { encoding: "utf8", mode: 0o600 });
   return file;
+}
+
+export function pidFilePath(cwd, jobId) {
+  assertValidJobId(jobId);
+  return path.join(getStateDir(cwd), `${jobId}.pid`);
+}
+
+export function writeJobPid(cwd, jobId, pid) {
+  const file = pidFilePath(cwd, jobId);
+  writeFileAtomic(file, String(pid), "utf8");
+  return file;
+}
+
+export function readJobPid(cwd, jobId) {
+  const file = pidFilePath(cwd, jobId);
+  if (!fs.existsSync(file)) return null;
+  try {
+    const pid = Number(fs.readFileSync(file, "utf8").trim());
+    return Number.isInteger(pid) && pid > 0 ? pid : null;
+  } catch {
+    return null;
+  }
+}
+
+export function deleteJobPid(cwd, jobId) {
+  fs.rmSync(pidFilePath(cwd, jobId), { force: true });
 }
 
 export function consumeJobHandoff(cwd, jobId) {
@@ -149,14 +177,13 @@ function pruneJobs(dir) {
     }
     fs.rmSync(entry.filePath, { force: true });
     fs.rmSync(path.join(dir, `${entry.id}.handoff.json`), { force: true });
+    fs.rmSync(path.join(dir, `${entry.id}.pid`), { force: true });
   }
 }
 
 export function saveJob(cwd, job) {
   const file = jobFilePath(cwd, job.id);
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(job, null, 2), "utf8");
-  fs.renameSync(tmp, file);
+  writeFileAtomic(file, JSON.stringify(job, null, 2), "utf8");
   pruneJobs(path.dirname(file));
   return job;
 }
@@ -185,11 +212,15 @@ export function listJobs(cwd) {
   for (const file of files) {
     try {
       const job = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8"));
-      if (job.status === "running" && job.pid && !isPidAlive(job.pid)) {
-        job.status = "failed";
-        job.error = job.error || "Background worker exited unexpectedly";
-        job.finishedAt = job.finishedAt || new Date().toISOString();
-        saveJob(cwd, job);
+      if (job.status === "running" || job.status === "queued") {
+        const pid = job.pid || readJobPid(cwd, job.id);
+        if (pid && !isPidAlive(pid)) {
+          job.status = "failed";
+          job.error = job.error || "Background worker exited unexpectedly";
+          job.finishedAt = job.finishedAt || new Date().toISOString();
+          deleteJobPid(cwd, job.id);
+          saveJob(cwd, job);
+        }
       }
       jobs.push(job);
     } catch {
@@ -217,23 +248,24 @@ export function spawnBackgroundWorker(companionScriptPath, cwd, jobId) {
 }
 
 export function cancelJob(cwd, jobId) {
-  const job = jobId ? loadJob(cwd, jobId) : findLatestJob(cwd, (j) => j.status === "running");
+  const job = jobId ? loadJob(cwd, jobId) : findLatestJob(cwd, (j) => j.status === "running" || j.status === "queued");
   if (!job) {
     return { ok: false, message: jobId ? `Job not found: ${jobId}` : "No running Claude jobs found." };
   }
-  if (job.status !== "running") {
+  if (job.status !== "running" && job.status !== "queued") {
     return { ok: false, message: `Job ${job.id} is already ${job.status}.` };
   }
 
-  if (job.pid && isPidAlive(job.pid)) {
+  const pid = job.pid || readJobPid(cwd, job.id);
+  if (pid && isPidAlive(pid)) {
     if (process.platform === "win32") {
-      spawnSync("taskkill", ["/PID", String(job.pid), "/T", "/F"], { windowsHide: true });
+      spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true });
     } else {
       try {
-        process.kill(-job.pid, "SIGTERM");
+        process.kill(-pid, "SIGTERM");
       } catch {
         try {
-          process.kill(job.pid, "SIGTERM");
+          process.kill(pid, "SIGTERM");
         } catch {
           // already exited
         }
@@ -245,6 +277,7 @@ export function cancelJob(cwd, jobId) {
   latest.status = "cancelled";
   latest.finishedAt = new Date().toISOString();
   deleteJobHandoff(cwd, latest.id);
+  deleteJobPid(cwd, latest.id);
   saveJob(cwd, latest);
   return { ok: true, job: latest };
 }

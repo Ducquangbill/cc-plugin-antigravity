@@ -14,8 +14,8 @@ For automatic parallel background **Rescue** offload, prefer the bundled `claude
 ## Subcommands
 
 - `setup [--enable-review-gate | --disable-review-gate] [--gate-model <model>] [--gate-max-budget-usd <amount>]` — Check `claude` CLI/auth and configure Stop Review Gate (defaults: budget `0.25`, `--max-turns 4`, `120s` timeout, diff-hash dedup, `fullyIdle` + subagent guard, `continuationActive` single-block-per-turn, structured JSON, OAuth-safe read-only isolation with `Bash` denied).
-- `review [--base <ref>] [--background | --wait] [--model <m>] [--effort <lvl>] [--max-budget-usd <amt>] [--max-turns <n>]` — OAuth-safe read-only diff review (`plan` mode; `Bash` and edit tools denied).
-- `adversarial-review [--base <ref>] [--background | --wait] [--model <m>] [--effort <lvl>] [--max-budget-usd <amt>] [--max-turns <n>] [focus...]` — Steerable OAuth-safe read-only challenge review (`Bash` and edit tools denied).
+- `review [--base <ref>] [--background | --wait] [--model <m>] [--effort <lvl>] [--max-budget-usd <amt>]` — OAuth-safe read-only diff review (`plan` mode; `Bash` and edit tools denied).
+- `adversarial-review [--base <ref>] [--background | --wait] [--model <m>] [--effort <lvl>] [--max-budget-usd <amt>] [focus...]` — Steerable OAuth-safe read-only challenge review (`Bash` and edit tools denied).
 - `rescue [--resume [<uuid>]] [--fresh] [--readonly] [--permission-mode <mode>] [--allowedTools <tools>] [--worktree] [--fork-session] [--background | --wait] [--model <m>] [--effort <lvl>] [--max-budget-usd <amt>] [--max-turns <n>] <task...>` — Delegate task with pre-assigned session ID, `agy:<jobId>` name, and `stream-json` progress.
 - `status` — List active and recent jobs with live `progress`, `model`, and `cost`.
 - `result [job-id]` — Show final/partial output, permission denials, and `claude --resume <id>`.

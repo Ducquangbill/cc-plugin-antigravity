@@ -32,9 +32,7 @@ test("parseArgs handles flags, positional text, and --resume variants", () => {
   assert.equal(r6.flags.resume, VALID_UUID);
   assert.deepEqual(r6.positional, ["fix"]);
 
-  const r7 = parseArgs(["rescue", "--resume=", "fix"]);
-  assert.equal(r7.flags.resume, true);
-  assert.deepEqual(r7.positional, ["fix"]);
+  assert.throws(() => parseArgs(["rescue", "--resume=", "fix"]), /--resume/);
 });
 
 test("parseArgs validates --resume=, --model, --max-budget-usd, and --max-turns", () => {
@@ -72,7 +70,7 @@ test("parseArgs rejects unknown flags and missing values", () => {
   assert.throws(() => parseArgs(["review", "--base"]), /Missing value/);
 });
 
-test("parseArgs handles --allowedTools, --allowed-tools, --worktree, and --fork-session", () => {
+test("parseArgs handles --allowedTools, --worktree, and --fork-session and rejects --allowed-tools", () => {
   const r1 = parseArgs([
     "rescue",
     "--allowedTools",
@@ -86,9 +84,7 @@ test("parseArgs handles --allowedTools, --allowed-tools, --worktree, and --fork-
   assert.equal(r1.flags.forkSession, true);
   assert.deepEqual(r1.positional, ["fix"]);
 
-  const r2 = parseArgs(["rescue", "--allowed-tools=Read,Grep", "inspect"]);
-  assert.equal(r2.flags.allowedTools, "Read,Grep");
-  assert.deepEqual(r2.positional, ["inspect"]);
+  assert.throws(() => parseArgs(["rescue", "--allowed-tools=Read,Grep", "inspect"]), /Unknown option/);
 
   assert.throws(() => parseArgs(["rescue", "--allowedTools=", "fix"]), /--allowedTools/);
   assert.throws(() => parseArgs(["rescue", "--allowedTools", "   ", "fix"]), /--allowedTools/);
