@@ -470,3 +470,88 @@ test("review and adversarial-review reject --max-turns", () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("result without ID returns newer cancelled job over older completed job", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cc-plugin-result-cancelled-"));
+  const stateDir = path.join(tmp, "state");
+  const startedFile = path.join(tmp, "started.txt");
+  const fakeBin = createFakeClaude(tmp);
+  const env = { CLAUDE_BIN: fakeBin, CLAUDE_PLUGIN_STATE_DIR: stateDir };
+
+  try {
+    const first = runCompanion(["rescue", "--json", "first completed"], env, tmp);
+    assert.equal(first.status, 0, first.stderr);
+    const firstJob = JSON.parse(first.stdout);
+    assert.equal(firstJob.status, "completed");
+
+    const bg = runCompanion(
+      ["rescue", "--background", "--json", "to be cancelled"],
+      { ...env, FAKE_CLAUDE_DELAY_MS: "10000", FAKE_CLAUDE_STARTED_FILE: startedFile },
+      tmp,
+    );
+    assert.equal(bg.status, 0, bg.stderr);
+    const bgJob = JSON.parse(bg.stdout);
+    assert.equal(waitForCondition(() => fs.existsSync(startedFile), 5000, 25), true);
+
+    const cancel = runCompanion(["cancel", bgJob.id], env, tmp);
+    assert.equal(cancel.status, 0, cancel.stderr);
+
+    const latest = runCompanion(["result"], env, tmp);
+    assert.equal(latest.status, 0, latest.stderr);
+    assert.match(latest.stdout, new RegExp(`Job: ${bgJob.id} \\(rescue\\) — cancelled`));
+    const savedBg = JSON.parse(fs.readFileSync(path.join(stateDir, `${bgJob.id}.json`), "utf8"));
+    assert.match(latest.stdout, new RegExp(`claude --resume ${savedBg.sessionId}`));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("rescue rejects --fork-session without --resume or combined with --fresh", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cc-plugin-fork-guard-"));
+  const stateDir = path.join(tmp, "state");
+  const fakeBin = createFakeClaude(tmp);
+  const env = { CLAUDE_BIN: fakeBin, CLAUDE_PLUGIN_STATE_DIR: stateDir };
+
+  try {
+    const noResume = runCompanion(["rescue", "--fork-session", "branch task"], env, tmp);
+    assert.notEqual(noResume.status, 0);
+    assert.match(noResume.stderr, /--fork-session requires --resume/);
+
+    const withFresh = runCompanion(["rescue", "--resume", "--fresh", "--fork-session", "branch task"], env, tmp);
+    assert.notEqual(withFresh.status, 0);
+    assert.match(withFresh.stderr, /--fork-session requires --resume/);
+
+    const entries = fs.existsSync(stateDir) ? fs.readdirSync(stateDir) : [];
+    assert.deepEqual(entries, []);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("bypassPermissions is rejected on review, adversarial-review, setup, and readonly rescue", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cc-plugin-bypass-global-"));
+  const stateDir = path.join(tmp, "state");
+  const fakeBin = createFakeClaude(tmp);
+  const env = {
+    CLAUDE_BIN: fakeBin,
+    CLAUDE_PLUGIN_STATE_DIR: stateDir,
+    CLAUDE_PLUGIN_ALLOW_BYPASS: "0",
+  };
+
+  try {
+    for (const args of [
+      ["review", "--permission-mode", "bypassPermissions"],
+      ["adversarial-review", "--permission-mode", "bypassPermissions", "focus"],
+      ["setup", "--permission-mode", "bypassPermissions"],
+      ["rescue", "--readonly", "--permission-mode", "bypassPermissions", "task"],
+    ]) {
+      const res = runCompanion(args, env, tmp);
+      assert.notEqual(res.status, 0, `expected failure for ${args.join(" ")}`);
+      assert.match(res.stderr, /bypassPermissions/);
+    }
+    const entries = fs.existsSync(stateDir) ? fs.readdirSync(stateDir) : [];
+    assert.deepEqual(entries, []);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

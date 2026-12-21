@@ -232,6 +232,10 @@ async function main() {
     return 0;
   }
 
+  if (flags.permissionMode !== undefined) {
+    validatePermissionMode(flags.permissionMode);
+  }
+
   if (command === "__worker") {
     const jobId = positional[0];
     if (!jobId) throw new Error("Missing job ID for worker");
@@ -311,7 +315,10 @@ async function main() {
     const jobId = positional[0];
     const job = jobId
       ? loadJob(cwd, jobId)
-      : findLatestJob(cwd, (j) => j.status === "completed" || j.status === "failed") || findLatestJob(cwd);
+      : findLatestJob(
+          cwd,
+          (j) => j.status === "completed" || j.status === "failed" || j.status === "cancelled",
+        ) || findLatestJob(cwd);
     if (!job) {
       console.error(jobId ? `Job not found: ${jobId}` : "No Claude jobs found for this workspace.");
       return 1;
@@ -376,6 +383,10 @@ async function main() {
     const task = positional.join(" ").trim();
     if (!task) {
       throw new Error("Missing task description. Usage: rescue [options] <task>");
+    }
+
+    if (flags.forkSession && (!flags.resume || flags.fresh)) {
+      throw new Error("--fork-session requires --resume (and cannot be combined with --fresh).");
     }
 
     let resumeId = null;
