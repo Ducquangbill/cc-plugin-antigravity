@@ -219,6 +219,7 @@ export function listJobs(cwd) {
           job.error = job.error || "Background worker exited unexpectedly";
           job.finishedAt = job.finishedAt || new Date().toISOString();
           deleteJobPid(cwd, job.id);
+          deleteJobHandoff(cwd, job.id);
           saveJob(cwd, job);
         }
       }

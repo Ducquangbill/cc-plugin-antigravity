@@ -5,6 +5,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { resolveGateTimeoutMs } from "../scripts/stop-review-gate-hook.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const COMPANION = path.resolve(__dirname, "..", "scripts", "claude-companion.mjs");
@@ -414,4 +415,13 @@ test("stop-review-gate hook fails open and kills child on timeout", () => {
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("resolveGateTimeoutMs clamps non-positive or invalid values to 120000ms", () => {
+  assert.equal(resolveGateTimeoutMs(undefined), 120_000);
+  assert.equal(resolveGateTimeoutMs(""), 120_000);
+  assert.equal(resolveGateTimeoutMs("0"), 120_000);
+  assert.equal(resolveGateTimeoutMs("-1"), 120_000);
+  assert.equal(resolveGateTimeoutMs("NaN"), 120_000);
+  assert.equal(resolveGateTimeoutMs("300"), 300);
 });

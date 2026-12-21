@@ -48,12 +48,14 @@ test("parseArgs validates --resume=, --model, --max-budget-usd, and --max-turns"
   assert.equal(parseArgs(["review", "--max-budget-usd=2"]).flags.maxBudgetUsd, "2");
   assert.throws(() => parseArgs(["review", "--max-budget-usd", "0"]), /--max-budget-usd/);
   assert.throws(() => parseArgs(["review", "--max-budget-usd", "0.0"]), /--max-budget-usd/);
-  assert.throws(() => parseArgs(["review", "--max-budget-usd=-1"]), /--max-budget-usd/);
+  assert.throws(() => parseArgs(["review", "--max-budget-usd=-1"]), /Invalid --max-budget-usd/);
+  assert.throws(() => parseArgs(["review", "--max-budget-usd", "-1"]), /Invalid --max-budget-usd/);
   assert.throws(() => parseArgs(["review", "--max-budget-usd", "abc"]), /--max-budget-usd/);
 
   assert.equal(parseArgs(["rescue", "--max-turns", "4", "fix"]).flags.maxTurns, "4");
   assert.equal(parseArgs(["rescue", "--max-turns=10", "fix"]).flags.maxTurns, "10");
   assert.throws(() => parseArgs(["rescue", "--max-turns", "0", "fix"]), /--max-turns/);
+  assert.throws(() => parseArgs(["rescue", "--max-turns", "-2", "fix"]), /Invalid --max-turns/);
   assert.throws(() => parseArgs(["rescue", "--max-turns=1.5", "fix"]), /--max-turns/);
   assert.throws(() => parseArgs(["rescue", "--max-turns=abc", "fix"]), /--max-turns/);
 
@@ -62,12 +64,14 @@ test("parseArgs validates --resume=, --model, --max-budget-usd, and --max-turns"
   assert.equal(gateSetup.flags.gateMaxBudgetUsd, "0.5");
   assert.throws(() => parseArgs(["setup", "--gate-model", "haiku;id"]), /--model/);
   assert.throws(() => parseArgs(["setup", "--gate-max-budget-usd", "0"]), /--max-budget-usd/);
-  assert.throws(() => parseArgs(["setup", "--gate-max-budget-usd=-1"]), /--max-budget-usd/);
+  assert.throws(() => parseArgs(["setup", "--gate-max-budget-usd=-1"]), /Invalid --max-budget-usd/);
+  assert.throws(() => parseArgs(["setup", "--gate-max-budget-usd", "-0.5"]), /Invalid --max-budget-usd/);
 });
 
 test("parseArgs rejects unknown flags and missing values", () => {
   assert.throws(() => parseArgs(["review", "--unknown"]), /Unknown option/);
   assert.throws(() => parseArgs(["review", "--base"]), /Missing value/);
+  assert.throws(() => parseArgs(["review", "--base", "--json"]), /Missing value for --base/);
 });
 
 test("parseArgs handles --allowedTools, --worktree, and --fork-session and rejects --allowed-tools", () => {

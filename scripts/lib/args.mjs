@@ -124,7 +124,7 @@ export function parseArgs(argv) {
 
     if (VALUE_FLAGS.has(token)) {
       const next = rest[i + 1];
-      if (next === undefined || next.startsWith("-")) {
+      if (next === undefined || (next.startsWith("-") && !/^-\d/.test(next))) {
         throw new Error(`Missing value for ${token}`);
       }
       flags[toCamel(token)] = validateValueFlag(token, next);

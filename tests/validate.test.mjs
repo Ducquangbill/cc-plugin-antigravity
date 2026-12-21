@@ -88,12 +88,17 @@ test("validatePlugin rejects malformed hooks, subagent, skills, rules, and schem
   assert.ok(res.errors.some((e) => e.includes("review-output.schema.json")));
 });
 
-test("filterAgyFindings ignores only warning on root AGENTS.md", () => {
+test("filterAgyFindings ignores notes and only warning on root AGENTS.md", () => {
   const findings = [
     {
       severity: "warning",
       file: "AGENTS.md",
       message: "never loaded: plugins load rules only from rules/. Move it to rules/AGENTS.md",
+    },
+    {
+      severity: "note",
+      file: "plugin.json",
+      message: "informational note",
     },
     {
       severity: "warning",
@@ -123,7 +128,7 @@ test("filterAgyFindings ignores only warning on root AGENTS.md", () => {
   ];
 
   const remaining = filterAgyFindings(findings);
-  assert.deepEqual(remaining, findings.slice(1));
-  assert.deepEqual(filterAgyFindings([findings[0]]), []);
+  assert.deepEqual(remaining, findings.slice(2));
+  assert.deepEqual(filterAgyFindings(findings.slice(0, 2)), []);
   assert.deepEqual(filterAgyFindings([]), []);
 });

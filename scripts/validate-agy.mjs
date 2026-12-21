@@ -7,17 +7,19 @@ import { validatePlugin } from "./validate-plugin.mjs";
 const ROOT_AGENTS_WARNING_RE = /never loaded:\s*plugins load rules only from rules\//i;
 
 export function filterAgyFindings(findings) {
-  return findings.filter(
-    (finding) =>
-      !(
-        finding &&
-        typeof finding === "object" &&
-        finding.severity === "warning" &&
-        finding.file === "AGENTS.md" &&
-        typeof finding.message === "string" &&
-        ROOT_AGENTS_WARNING_RE.test(finding.message)
-      ),
-  );
+  return findings.filter((finding) => {
+    if (!finding || typeof finding !== "object") return true;
+    if (finding.severity === "note") return false;
+    if (
+      finding.severity === "warning" &&
+      finding.file === "AGENTS.md" &&
+      typeof finding.message === "string" &&
+      ROOT_AGENTS_WARNING_RE.test(finding.message)
+    ) {
+      return false;
+    }
+    return true;
+  });
 }
 
 function runValidateAgy(rootDir) {

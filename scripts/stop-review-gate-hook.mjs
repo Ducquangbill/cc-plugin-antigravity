@@ -19,6 +19,11 @@ function emit(payload) {
   process.stdout.write(`${JSON.stringify(payload)}\n`);
 }
 
+export function resolveGateTimeoutMs(raw = process.env.CLAUDE_GATE_TIMEOUT_MS) {
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : 120_000;
+}
+
 export function parseGateResponse(structuredOutput) {
   if (!structuredOutput || typeof structuredOutput !== "object") {
     return { valid: false, block: false, reason: null };
@@ -106,7 +111,7 @@ async function main() {
       maxBudgetUsd: config.gateMaxBudgetUsd ?? 0.25,
       model: config.gateModel || null,
       jsonSchema: stopGateSchema,
-      timeoutMs: Number(process.env.CLAUDE_GATE_TIMEOUT_MS) || 120_000,
+      timeoutMs: resolveGateTimeoutMs(),
     });
 
     if (!res.ok) {

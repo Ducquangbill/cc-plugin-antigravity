@@ -414,12 +414,15 @@ await import(${JSON.stringify(companionUrl)});
       createdAt: new Date().toISOString(),
     });
     const deadPidPath = path.join(stateDir, "rsc-dead-queued.pid");
+    const deadHandoffPath = path.join(stateDir, "rsc-dead-queued.handoff.json");
     fs.writeFileSync(deadPidPath, "99999998", "utf8");
+    fs.writeFileSync(deadHandoffPath, JSON.stringify({ prompt: "secret dead prompt" }), "utf8");
 
     const listed = listJobs(tmp);
     const deadJob = listed.find((j) => j.id === "rsc-dead-queued");
     assert.equal(deadJob.status, "failed");
     assert.equal(fs.existsSync(deadPidPath), false);
+    assert.equal(fs.existsSync(deadHandoffPath), false);
   } finally {
     if (prevState === undefined) delete process.env.CLAUDE_PLUGIN_STATE_DIR;
     else process.env.CLAUDE_PLUGIN_STATE_DIR = prevState;
