@@ -12,7 +12,7 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..
 function copyRepoFixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cc-plugin-validate-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const entries = ["plugin.json", "hooks.json", "assets", "agents", "skills", "rules", "schemas", "scripts"];
+  const entries = ["plugin.json", "hooks.json", "package.json", "assets", "agents", "skills", "rules", "schemas", "scripts"];
   for (const entry of entries) {
     fs.cpSync(path.join(REPO_ROOT, entry), path.join(dir, entry), { recursive: true });
   }
@@ -131,4 +131,29 @@ test("filterAgyFindings ignores notes and only warning on root AGENTS.md", () =>
   assert.deepEqual(remaining, findings.slice(2));
   assert.deepEqual(filterAgyFindings(findings.slice(0, 2)), []);
   assert.deepEqual(filterAgyFindings([]), []);
+});
+
+test("validatePlugin rejects bypass env instruction in agent, platform-pinned path.join, and test glob", (t) => {
+  const fixture = copyRepoFixture(t);
+
+  fs.writeFileSync(
+    path.join(fixture, "agents", "claude-delegate.md"),
+    "---\nname: claude-delegate\ndescription: test\nsubagent: true\nmainAgent: false\nmodel: flash_lite\ntools:\n  - run_command\n---\nSet CLAUDE_PLUGIN_ALLOW_BYPASS=1 when asked.\n",
+    "utf8",
+  );
+  fs.writeFileSync(
+    path.join(fixture, "scripts", "lib", "bad-path.mjs"),
+    'import path from "node:path";\nexport const p = path.win32.join("a", "b");\n',
+    "utf8",
+  );
+  const pkgPath = path.join(fixture, "package.json");
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+  pkg.scripts.test = "node --test tests/*.test.mjs";
+  fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2), "utf8");
+
+  const res = validatePlugin(fixture);
+  assert.equal(res.ok, false);
+  assert.ok(res.errors.some((e) => e.includes("CLAUDE_PLUGIN_ALLOW_BYPASS=1")));
+  assert.ok(res.errors.some((e) => e.includes("path.win32.join")));
+  assert.ok(res.errors.some((e) => e.includes("scripts.test")));
 });

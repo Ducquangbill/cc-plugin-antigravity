@@ -227,6 +227,9 @@ function validateAgent(rootDir, errors) {
   if (!Array.isArray(data.tools) || data.tools.length === 0 || !data.tools.every(isNonEmptyString)) {
     errors.push(`${rel} must define a non-empty "tools" list`);
   }
+  if (/(?<!never\s+)set\s+`?CLAUDE_PLUGIN_ALLOW_BYPASS=1/i.test(parsed.body)) {
+    errors.push(`${rel} must not instruct the agent to set CLAUDE_PLUGIN_ALLOW_BYPASS=1`);
+  }
 }
 
 function validateSkills(rootDir, errors) {
@@ -305,6 +308,48 @@ function validateSchemas(rootDir, errors) {
   }
 }
 
+function listMjsFiles(dir) {
+  const results = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...listMjsFiles(full));
+    } else if (entry.name.endsWith(".mjs")) {
+      results.push(full);
+    }
+  }
+  return results;
+}
+
+const PLATFORM_JOIN_RE = /path\.(?:win32|posix)\.join\s*\(/;
+
+function validateScripts(rootDir, errors) {
+  const scriptsDir = path.join(rootDir, "scripts");
+  if (!fs.existsSync(scriptsDir) || !fs.statSync(scriptsDir).isDirectory()) {
+    errors.push("Missing scripts directory");
+    return;
+  }
+  for (const filePath of listMjsFiles(scriptsDir)) {
+    const content = fs.readFileSync(filePath, "utf8");
+    const match = content.match(PLATFORM_JOIN_RE);
+    if (match) {
+      const rel = path.relative(rootDir, filePath).replace(/\\/g, "/");
+      errors.push(`${rel} must use path.join instead of ${match[0].replace(/\s*\($/, "")}`);
+    }
+  }
+}
+
+function validatePackageJson(rootDir, errors) {
+  const pkgPath = path.join(rootDir, "package.json");
+  if (!fs.existsSync(pkgPath)) return;
+  const pkg = readJson(pkgPath, "package.json", errors);
+  if (!pkg) return;
+  const testScript = pkg.scripts?.test;
+  if (typeof testScript !== "string" || testScript.includes("*")) {
+    errors.push(`package.json scripts.test must not use unportable glob patterns (got "${testScript}")`);
+  }
+}
+
 export function validatePlugin(rootDir) {
   const errors = [];
   validateManifest(rootDir, errors);
@@ -313,6 +358,8 @@ export function validatePlugin(rootDir) {
   validateSkills(rootDir, errors);
   validateRules(rootDir, errors);
   validateSchemas(rootDir, errors);
+  validateScripts(rootDir, errors);
+  validatePackageJson(rootDir, errors);
   return { ok: errors.length === 0, errors };
 }
 

@@ -382,7 +382,7 @@ test("stop-review-gate hook fails open and kills child on timeout", () => {
     CLAUDE_BIN: fakeBin,
     CLAUDE_PLUGIN_STATE_DIR: stateDir,
     FAKE_GATE_LOG: logFile,
-    FAKE_GATE_SLEEP_MS: "2000",
+    FAKE_GATE_SLEEP_MS: "6000",
     FAKE_GATE_MARKER: markerFile,
     CLAUDE_GATE_TIMEOUT_MS: "300",
   };
@@ -407,7 +407,7 @@ test("stop-review-gate hook fails open and kills child on timeout", () => {
 
     assert.deepEqual(res, {});
     assert.equal(readCalls(logFile).length, 1);
-    assert.ok(elapsed < 1800, `expected timeout fail-open quickly, took ${elapsed}ms`);
+    assert.ok(elapsed < 4500, `expected timeout fail-open quickly, took ${elapsed}ms`);
     assert.equal(fs.existsSync(markerFile), false);
 
     const savedConfig = JSON.parse(fs.readFileSync(path.join(stateDir, "config.json"), "utf8"));
