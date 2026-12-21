@@ -156,6 +156,11 @@ test("validatePlugin rejects bypass env instruction in agent, platform-pinned pa
   assert.ok(res.errors.some((e) => e.includes("CLAUDE_PLUGIN_ALLOW_BYPASS=1")));
   assert.ok(res.errors.some((e) => e.includes("path.win32.join")));
   assert.ok(res.errors.some((e) => e.includes("scripts.test")));
+
+  pkg.scripts.test = "node --test tests";
+  fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2), "utf8");
+  const dirArgRes = validatePlugin(fixture);
+  assert.ok(dirArgRes.errors.some((e) => e.includes("scripts.test")));
 });
 
 test("validatePlugin rejects shell:true in scripts and avoided GLOSSARY run phrases", (t) => {

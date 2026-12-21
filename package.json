@@ -8,7 +8,7 @@
     "node": ">=18.18.0"
   },
   "scripts": {
-    "test": "node --test tests",
+    "test": "node --test",
     "check": "npm test && node scripts/validate-plugin.mjs",
     "validate:structure": "node scripts/validate-plugin.mjs",
     "validate": "node scripts/validate-agy.mjs"

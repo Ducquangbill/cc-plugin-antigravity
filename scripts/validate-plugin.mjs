@@ -371,8 +371,8 @@ function validatePackageJson(rootDir, errors) {
   const pkg = readJson(pkgPath, "package.json", errors);
   if (!pkg) return;
   const testScript = pkg.scripts?.test;
-  if (typeof testScript !== "string" || testScript.includes("*")) {
-    errors.push(`package.json scripts.test must not use unportable glob patterns (got "${testScript}")`);
+  if (typeof testScript !== "string" || testScript.includes("*") || /\bnode\s+--test\s+tests\s*$/.test(testScript)) {
+    errors.push(`package.json scripts.test must use bare "node --test" (got "${testScript}")`);
   }
 }
 
