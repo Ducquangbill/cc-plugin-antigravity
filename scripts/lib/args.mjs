@@ -15,7 +15,6 @@ const VALUE_FLAGS = new Set([
   "--gate-model",
   "--gate-max-budget-usd",
   "--allowedTools",
-  "--allowed-tools",
 ]);
 
 const BOOL_FLAGS = new Set([
@@ -76,7 +75,7 @@ function validateValueFlag(flag, val) {
   if (flag === "--model" || flag === "--gate-model") return validateModel(val);
   if (flag === "--max-budget-usd" || flag === "--gate-max-budget-usd") return validateMaxBudgetUsd(val);
   if (flag === "--max-turns") return validateMaxTurns(val);
-  if (flag === "--allowedTools" || flag === "--allowed-tools") return validateAllowedTools(val);
+  if (flag === "--allowedTools") return validateAllowedTools(val);
   return val;
 }
 
@@ -113,7 +112,7 @@ export function parseArgs(argv) {
       const key = token.slice(0, eq);
       const val = token.slice(eq + 1);
       if (key === "--resume") {
-        flags.resume = val === "" ? true : validateResume(val);
+        flags.resume = validateResume(val);
         continue;
       }
       if (VALUE_FLAGS.has(key)) {

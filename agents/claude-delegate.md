@@ -35,4 +35,4 @@ Common subcommands:
 - `result [job-id] [--cwd <path>] [--json]` — final or partial output plus `claude --resume <session-id>`
 - `cancel [job-id] [--cwd <path>] [--json]` — stop a running job while preserving partial output and its pre-assigned session ID
 
-Each **Rescue** job pre-assigns a UUID session ID and `--name agy:<jobId>` so cancelled or in-progress runs stay identifiable and resumable.
+Each **Rescue** job pre-assigns a UUID session ID and `--name agy:<jobId>` so cancelled or in-progress jobs stay identifiable and resumable.

@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "./lib/args.mjs";
 import {
+  REVIEW_ISOLATION_OPTS,
   checkClaudeSetup,
   getClaudeVersion,
   runClaude,
@@ -17,6 +18,7 @@ import {
   consumeJobHandoff,
   createJobId,
   deleteJobHandoff,
+  deleteJobPid,
   findLatestJob,
   listJobs,
   loadConfig,
@@ -25,6 +27,7 @@ import {
   saveJob,
   spawnBackgroundWorker,
   writeJobHandoff,
+  writeJobPid,
 } from "./lib/jobs.mjs";
 import { renderJobResult, renderSetup, renderStatusList } from "./lib/render.mjs";
 
@@ -147,6 +150,8 @@ async function executeJob(cwd, job, runtimeInput = {}) {
     job.finishedAt = new Date().toISOString();
     saveJob(cwd, job);
     return job;
+  } finally {
+    deleteJobPid(cwd, job.id);
   }
 }
 
@@ -161,14 +166,11 @@ async function startOrRunJob(cwd, job, background, asJson, runtimeInput) {
       deleteJobHandoff(cwd, job.id);
       throw err;
     }
-    const current = loadJob(cwd, job.id);
-    let reportedStatus = current?.status || "running";
-    if (!current || current.status === "queued") {
-      job.pid = pid;
-      job.status = "running";
-      saveJob(cwd, job);
-      reportedStatus = "running";
+    if (pid) {
+      writeJobPid(cwd, job.id, pid);
     }
+    const current = loadJob(cwd, job.id);
+    const reportedStatus = !current || current.status === "queued" ? "running" : current.status;
     if (asJson) {
       console.log(JSON.stringify({ id: job.id, status: reportedStatus, pid }, null, 2));
     } else {
@@ -211,8 +213,8 @@ Common options:
   --model <model>                      Model alias or full name (e.g. sonnet, opus)
   --effort <level>                     low | medium | high | xhigh | max
   --permission-mode <mode>             plan | acceptEdits | auto | dontAsk | manual
-  --max-budget-usd <amount>            Cap spend for this run
-  --max-turns <n>                      Cap agentic turns for this run
+  --max-budget-usd <amount>            Cap spend for this job
+  --max-turns <n>                      Cap agentic turns (rescue)
   --allowedTools <tools>               Comma-separated tool allowlist (rescue)
   --worktree                           Run rescue in an isolated git worktree
   --fork-session                       Fork session when resuming (rescue)
@@ -236,16 +238,19 @@ async function main() {
     const job = loadJob(cwd, jobId);
     if (!job) {
       deleteJobHandoff(cwd, jobId);
+      deleteJobPid(cwd, jobId);
       throw new Error(`Job not found: ${jobId}`);
     }
     if (job.status === "cancelled") {
       deleteJobHandoff(cwd, jobId);
+      deleteJobPid(cwd, jobId);
       return 0;
     }
     let handoff;
     try {
       handoff = consumeJobHandoff(cwd, jobId);
     } catch (err) {
+      deleteJobPid(cwd, jobId);
       const latest = loadJob(cwd, jobId);
       if (latest?.status === "cancelled") return 0;
       job.status = "failed";
@@ -332,6 +337,9 @@ async function main() {
   }
 
   if (command === "review" || command === "adversarial-review") {
+    if (flags.maxTurns !== undefined) {
+      throw new Error("--max-turns is only supported for rescue");
+    }
     if (command === "review" && positional.length > 0) {
       throw new Error(
         "Standard `review` does not take custom focus text. Use `adversarial-review` to steer focus.",
@@ -353,13 +361,8 @@ async function main() {
       target: ctx.targetLabel,
       model: flags.model || null,
       effort: flags.effort || null,
-      permissionMode: "plan",
-      disallowedTools: ["Bash", "Edit", "Write", "NotebookEdit"],
-      strictMcpConfig: true,
-      disableSlashCommands: true,
-      excludeDynamicSystemPromptSections: true,
+      ...REVIEW_ISOLATION_OPTS,
       maxBudgetUsd: flags.maxBudgetUsd || null,
-      maxTurns: flags.maxTurns || null,
       createdAt: new Date().toISOString(),
     };
 
