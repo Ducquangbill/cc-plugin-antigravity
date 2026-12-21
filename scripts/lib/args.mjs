@@ -4,6 +4,9 @@ export const MAX_BUDGET_RE = /^\d+(\.\d+)?$/;
 export const MAX_TURNS_RE = /^[1-9]\d*$/;
 const UNSAFE_ALLOWED_TOOLS_RE = /[;|&<>`$\r\n]/;
 
+const NUMERIC_VALUE_FLAGS = new Set(["--max-budget-usd", "--gate-max-budget-usd", "--max-turns"]);
+const NEGATIVE_NUMBER_RE = /^-(?:\d|\.\d)/;
+
 const VALUE_FLAGS = new Set([
   "--base",
   "--model",
@@ -124,7 +127,8 @@ export function parseArgs(argv) {
 
     if (VALUE_FLAGS.has(token)) {
       const next = rest[i + 1];
-      if (next === undefined || (next.startsWith("-") && !/^-\d/.test(next))) {
+      const isNegativeNumber = NUMERIC_VALUE_FLAGS.has(token) && next !== undefined && NEGATIVE_NUMBER_RE.test(next);
+      if (next === undefined || (next.startsWith("-") && !isNegativeNumber)) {
         throw new Error(`Missing value for ${token}`);
       }
       flags[toCamel(token)] = validateValueFlag(token, next);

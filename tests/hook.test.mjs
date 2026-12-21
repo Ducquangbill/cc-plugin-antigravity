@@ -417,7 +417,7 @@ test("stop-review-gate hook fails open and kills child on timeout", () => {
   }
 });
 
-test("resolveGateTimeoutMs clamps non-positive or invalid values to 120000ms", () => {
+test("resolveGateTimeoutMs falls back to 120000ms for non-positive or invalid values", () => {
   assert.equal(resolveGateTimeoutMs(undefined), 120_000);
   assert.equal(resolveGateTimeoutMs(""), 120_000);
   assert.equal(resolveGateTimeoutMs("0"), 120_000);

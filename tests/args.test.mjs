@@ -50,6 +50,7 @@ test("parseArgs validates --resume=, --model, --max-budget-usd, and --max-turns"
   assert.throws(() => parseArgs(["review", "--max-budget-usd", "0.0"]), /--max-budget-usd/);
   assert.throws(() => parseArgs(["review", "--max-budget-usd=-1"]), /Invalid --max-budget-usd/);
   assert.throws(() => parseArgs(["review", "--max-budget-usd", "-1"]), /Invalid --max-budget-usd/);
+  assert.throws(() => parseArgs(["review", "--max-budget-usd", "-.5"]), /Invalid --max-budget-usd/);
   assert.throws(() => parseArgs(["review", "--max-budget-usd", "abc"]), /--max-budget-usd/);
 
   assert.equal(parseArgs(["rescue", "--max-turns", "4", "fix"]).flags.maxTurns, "4");
@@ -72,6 +73,7 @@ test("parseArgs rejects unknown flags and missing values", () => {
   assert.throws(() => parseArgs(["review", "--unknown"]), /Unknown option/);
   assert.throws(() => parseArgs(["review", "--base"]), /Missing value/);
   assert.throws(() => parseArgs(["review", "--base", "--json"]), /Missing value for --base/);
+  assert.throws(() => parseArgs(["review", "--base", "-1"]), /Missing value for --base/);
 });
 
 test("parseArgs handles --allowedTools, --worktree, and --fork-session and rejects --allowed-tools", () => {
