@@ -12,7 +12,7 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..
 function copyRepoFixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cc-plugin-validate-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const entries = ["plugin.json", "hooks.json", "package.json", "assets", "agents", "skills", "rules", "schemas", "scripts"];
+  const entries = ["plugin.json", "hooks.json", "package.json", "README.md", "assets", "agents", "skills", "rules", "schemas", "scripts"];
   for (const entry of entries) {
     fs.cpSync(path.join(REPO_ROOT, entry), path.join(dir, entry), { recursive: true });
   }
@@ -156,4 +156,26 @@ test("validatePlugin rejects bypass env instruction in agent, platform-pinned pa
   assert.ok(res.errors.some((e) => e.includes("CLAUDE_PLUGIN_ALLOW_BYPASS=1")));
   assert.ok(res.errors.some((e) => e.includes("path.win32.join")));
   assert.ok(res.errors.some((e) => e.includes("scripts.test")));
+});
+
+test("validatePlugin rejects shell:true in scripts and avoided GLOSSARY run phrases", (t) => {
+  const fixture = copyRepoFixture(t);
+
+  fs.writeFileSync(
+    path.join(fixture, "scripts", "lib", "bad-shell.mjs"),
+    'import { spawn } from "node:child_process";\nspawn("cmd", [], { shell: true });\n',
+    "utf8",
+  );
+  fs.appendFileSync(
+    path.join(fixture, "agents", "claude-delegate.md"),
+    "\nInspect in-progress runs carefully.\n",
+    "utf8",
+  );
+  fs.appendFileSync(path.join(fixture, "README.md"), "\nAvoid long Rescue runs.\n", "utf8");
+
+  const res = validatePlugin(fixture);
+  assert.equal(res.ok, false);
+  assert.ok(res.errors.some((e) => e.includes("bad-shell.mjs") && e.includes("shell mode")));
+  assert.ok(res.errors.some((e) => e.includes("agents/claude-delegate.md") && e.includes("GLOSSARY.md")));
+  assert.ok(res.errors.some((e) => e.includes("README.md") && e.includes("GLOSSARY.md")));
 });

@@ -322,6 +322,8 @@ function listMjsFiles(dir) {
 }
 
 const PLATFORM_JOIN_RE = /path\.(?:win32|posix)\.join\s*\(/;
+const SHELL_TRUE_RE = /\bshell\s*:\s*true\b/;
+const AVOIDED_RUN_TERM_RE = /\b(?:rescue|gate|in-progress|active|recent)\s+runs?\b/i;
 
 function validateScripts(rootDir, errors) {
   const scriptsDir = path.join(rootDir, "scripts");
@@ -330,11 +332,35 @@ function validateScripts(rootDir, errors) {
     return;
   }
   for (const filePath of listMjsFiles(scriptsDir)) {
+    const rel = path.relative(rootDir, filePath).replace(/\\/g, "/");
     const content = fs.readFileSync(filePath, "utf8");
     const match = content.match(PLATFORM_JOIN_RE);
     if (match) {
-      const rel = path.relative(rootDir, filePath).replace(/\\/g, "/");
       errors.push(`${rel} must use path.join instead of ${match[0].replace(/\s*\($/, "")}`);
+    }
+    if (SHELL_TRUE_RE.test(content)) {
+      errors.push(`${rel} must not enable shell mode (use buildSpawnInvocation instead)`);
+    }
+  }
+}
+
+function validateGlossaryTerms(rootDir, errors) {
+  const targets = ["agents/claude-delegate.md", "README.md"];
+  const skillsDir = path.join(rootDir, "skills");
+  if (fs.existsSync(skillsDir) && fs.statSync(skillsDir).isDirectory()) {
+    for (const entry of fs.readdirSync(skillsDir, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        targets.push(`skills/${entry.name}/SKILL.md`);
+      }
+    }
+  }
+  for (const rel of targets) {
+    const full = path.join(rootDir, rel);
+    if (!fs.existsSync(full)) continue;
+    const content = fs.readFileSync(full, "utf8");
+    const match = content.match(AVOIDED_RUN_TERM_RE);
+    if (match) {
+      errors.push(`${rel} uses avoided GLOSSARY.md phrase "${match[0]}" (use "job"/"check" instead of "run")`);
     }
   }
 }
@@ -359,6 +385,7 @@ export function validatePlugin(rootDir) {
   validateRules(rootDir, errors);
   validateSchemas(rootDir, errors);
   validateScripts(rootDir, errors);
+  validateGlossaryTerms(rootDir, errors);
   validatePackageJson(rootDir, errors);
   return { ok: errors.length === 0, errors };
 }
