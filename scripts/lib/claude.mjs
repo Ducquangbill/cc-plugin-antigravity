@@ -50,7 +50,7 @@ export function resolveBinOnPath(baseName, env = process.env, platform = process
   for (const candidates of [[`${baseName}.exe`], [`${baseName}.cmd`, `${baseName}.bat`]]) {
     for (const dir of dirs) {
       for (const name of candidates) {
-        const candidate = path.win32.join(dir, name);
+        const candidate = path.join(dir, name);
         if (isExistingFile(candidate)) {
           return candidate;
         }

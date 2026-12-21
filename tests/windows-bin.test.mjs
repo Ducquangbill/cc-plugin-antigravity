@@ -37,22 +37,22 @@ test("resolveClaudeBin prefers CLAUDE_BIN and resolves claude.exe ahead of .cmd/
 
     assert.equal(
       resolveClaudeBin({ PATH: `${dirCmd};${dirExe}` }, "win32"),
-      path.win32.join(dirExe, "claude.exe"),
+      exeFile,
     );
 
     assert.equal(
       resolveClaudeBin({ PATH: `${dirCmd};${dirBat}` }, "win32"),
-      path.win32.join(dirCmd, "claude.cmd"),
+      cmdFile,
     );
 
     assert.equal(
       resolveClaudeBin({ PATH: dirBat }, "win32"),
-      path.win32.join(dirBat, "claude.bat"),
+      batFile,
     );
 
     assert.equal(
       resolveClaudeBin({ Path: `"${dirCmd}";${dirEmpty}` }, "win32"),
-      path.win32.join(dirCmd, "claude.cmd"),
+      cmdFile,
     );
 
     assert.equal(resolveClaudeBin({ PATH: dirEmpty }, "win32"), "claude");
