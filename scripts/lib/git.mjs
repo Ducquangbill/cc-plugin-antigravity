@@ -1,4 +1,7 @@
 import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 
 const MAX_DIFF_CHARS = 120_000;
 
@@ -24,7 +27,7 @@ export function getGitRoot(cwd) {
 /**
  * Collect review target context: either diff against --base <ref> or uncommitted working tree changes.
  */
-export function collectReviewContext(cwd, { base } = {}) {
+export function collectReviewContext(cwd, { base, includeDiffHash = false } = {}) {
   const root = getGitRoot(cwd);
   if (!root) {
     throw new Error(`Not a git repository: ${cwd}`);
@@ -68,6 +71,33 @@ export function collectReviewContext(cwd, { base } = {}) {
     }
   }
 
+  let diffHash = null;
+  if (includeDiffHash) {
+    const hash = crypto.createHash("sha256");
+    hash.update(stat);
+    hash.update("\0");
+    hash.update(diff);
+    for (const relPath of untracked) {
+      hash.update("\0");
+      hash.update(relPath);
+      hash.update("\0");
+      const fullPath = path.join(root, relPath);
+      try {
+        const st = fs.lstatSync(fullPath);
+        if (st.isFile()) {
+          hash.update(fs.readFileSync(fullPath));
+        } else if (st.isSymbolicLink()) {
+          hash.update(`symlink:${fs.readlinkSync(fullPath)}`);
+        } else {
+          hash.update("non-file");
+        }
+      } catch {
+        hash.update("unreadable");
+      }
+    }
+    diffHash = hash.digest("hex");
+  }
+
   let truncated = false;
   if (diff.length > MAX_DIFF_CHARS) {
     // shortcut: hard character cap on inline diff; Claude still has Read/Grep for full files
@@ -86,5 +116,6 @@ export function collectReviewContext(cwd, { base } = {}) {
     untracked,
     truncated,
     hasChanges,
+    diffHash,
   };
 }

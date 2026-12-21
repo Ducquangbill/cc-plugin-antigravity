@@ -8,6 +8,6 @@ Check ONLY for real issues that should block finishing:
 
 Ignore style nitpicks, minor formatting, and speculative improvements.
 
-Reply strictly with ONE first line in this format:
-- `ALLOW: <short reason>` if the changes are safe to ship as-is
-- `BLOCK: <concise, actionable list of defects with file:line>` if fixes are required before stopping
+Return a JSON object matching the required schema:
+- Set `decision` to `"allow"` and `reason` to a short summary if the changes are safe to ship as-is.
+- Set `decision` to `"block"` and `reason` to a concise, actionable list of defects with `file:line` if fixes are required before stopping.

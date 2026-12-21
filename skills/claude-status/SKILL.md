@@ -1,16 +1,19 @@
 ---
 name: claude-status
 description: >-
-  List active and recent Claude Code jobs started from Antigravity in the
-  current workspace. Use for `/claude-status` or `/claude status`.
+  List workspace Claude Code jobs with live progress, model, and cost
+  (`/claude-status`).
 ---
 
 # `/claude-status`
 
-Run:
+Run `../../scripts/claude-companion.mjs` relative to this `SKILL.md` from the workspace directory (forward slashes work in both Unix shells and Windows PowerShell):
 
-```bash
-node "<plugin_root>/scripts/claude-companion.mjs" status
+```text
+Unix:               node "<skill_dir>/../../scripts/claude-companion.mjs" status [flags]
+Windows PowerShell: node "<skill_dir>/../../scripts/claude-companion.mjs" status [flags]
 ```
 
-where `<plugin_root>` is two directories above this `SKILL.md`. Show the job table directly.
+Flags: `--cwd <path>`, `--json`.
+
+Shows job ID, kind, status, timestamp, session ID prefix, plus live `model`, `cost`, and `progress` lines from active/recent jobs. Present the output directly.

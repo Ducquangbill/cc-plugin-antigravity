@@ -3,6 +3,8 @@ export function renderSetup(info) {
     `Claude CLI:  ${info.installed ? `OK (${info.version})` : "NOT FOUND"}`,
     `Auth:        ${info.authenticated ? `OK (${info.auth?.authMethod || "ANTHROPIC_API_KEY"})` : "NOT LOGGED IN"}`,
     `Review gate: ${info.stopReviewGate ? "ENABLED (Stop hook)" : "DISABLED"}`,
+    `Gate model:  ${info.gateModel || "(default)"}`,
+    `Gate budget: $${Number(info.gateMaxBudgetUsd ?? 0.25).toFixed(2)}`,
   ];
   if (!info.installed) {
     lines.push("", "Install Claude Code: https://code.claude.com");
@@ -44,6 +46,17 @@ export function renderReviewStructured(data) {
   return lines.join("\n");
 }
 
+function formatPermissionDenial(entry) {
+  if (typeof entry === "string") return entry;
+  if (!entry || typeof entry !== "object") return String(entry);
+  const tool = entry.tool_name || entry.toolName || entry.tool || "unknown";
+  const detail =
+    entry.reason ||
+    entry.message ||
+    (entry.tool_input !== undefined ? JSON.stringify(entry.tool_input) : "");
+  return detail ? `${tool}: ${detail}` : tool;
+}
+
 export function renderJobResult(job) {
   const lines = [`Job: ${job.id} (${job.kind}) — ${job.status}`];
   if (job.target) lines.push(`Target: ${job.target}`);
@@ -57,13 +70,29 @@ export function renderJobResult(job) {
   lines.push("");
 
   if (job.status === "failed") {
-    lines.push(`Error: ${job.error || "Unknown error"}`);
+    const errText = String(job.error || "Unknown error").replace(/^Error:\s*/i, "");
+    lines.push(`Error: ${errText || "Unknown error"}`);
+  } else if (job.status === "cancelled") {
+    lines.push("Job was cancelled.");
+    if (job.partialOutput) {
+      lines.push("", "Partial output:", job.partialOutput);
+    }
   } else if (job.status === "running") {
     lines.push("Still running. Check `/claude status` or wait and run `/claude result` again.");
+    if (job.partialOutput) {
+      lines.push("", "Partial output:", job.partialOutput);
+    }
   } else if (job.structuredOutput && typeof job.structuredOutput === "object") {
     lines.push(renderReviewStructured(job.structuredOutput));
   } else {
     lines.push(job.result || "(no output)");
+  }
+
+  if (Array.isArray(job.permissionDenials) && job.permissionDenials.length > 0) {
+    lines.push("", "Permission denials:");
+    for (const denial of job.permissionDenials) {
+      lines.push(`- ${formatPermissionDenial(denial)}`);
+    }
   }
 
   if (job.sessionId) {
@@ -84,6 +113,13 @@ export function renderStatusList(jobs) {
     const created = String(j.createdAt || "").slice(0, 19).replace("T", " ").padEnd(20);
     const session = j.sessionId ? j.sessionId.slice(0, 12) : "-";
     lines.push(`${id} ${kind} ${status} ${created} ${session}`);
+    const meta = [];
+    if (j.model) meta.push(`model=${j.model}`);
+    if (typeof j.costUsd === "number") meta.push(`cost=$${j.costUsd.toFixed(4)}`);
+    if (j.progress) meta.push(j.progress);
+    if (meta.length > 0) {
+      lines.push(`  ${meta.join(" | ")}`);
+    }
   }
   return lines.join("\n");
 }
