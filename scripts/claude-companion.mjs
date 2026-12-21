@@ -232,10 +232,6 @@ async function main() {
     return 0;
   }
 
-  if (flags.permissionMode !== undefined) {
-    validatePermissionMode(flags.permissionMode);
-  }
-
   if (command === "__worker") {
     const jobId = positional[0];
     if (!jobId) throw new Error("Missing job ID for worker");
@@ -268,6 +264,9 @@ async function main() {
   }
 
   if (command === "setup") {
+    if (flags.permissionMode !== undefined) {
+      throw new Error(`--permission-mode "${flags.permissionMode}" is not supported for setup`);
+    }
     if (flags.enableReviewGate && flags.disableReviewGate) {
       throw new Error("Cannot pass both --enable-review-gate and --disable-review-gate");
     }
@@ -313,12 +312,13 @@ async function main() {
 
   if (command === "result") {
     const jobId = positional[0];
-    const job = jobId
-      ? loadJob(cwd, jobId)
-      : findLatestJob(
-          cwd,
-          (j) => j.status === "completed" || j.status === "failed" || j.status === "cancelled",
-        ) || findLatestJob(cwd);
+    const terminalJobs = listJobs(cwd).filter(
+      (j) => j.status === "completed" || j.status === "failed" || j.status === "cancelled",
+    );
+    terminalJobs.sort((a, b) =>
+      (b.finishedAt || b.createdAt || "").localeCompare(a.finishedAt || a.createdAt || ""),
+    );
+    const job = jobId ? loadJob(cwd, jobId) : terminalJobs[0] || findLatestJob(cwd);
     if (!job) {
       console.error(jobId ? `Job not found: ${jobId}` : "No Claude jobs found for this workspace.");
       return 1;
@@ -344,6 +344,9 @@ async function main() {
   }
 
   if (command === "review" || command === "adversarial-review") {
+    if (flags.permissionMode !== undefined) {
+      throw new Error(`--permission-mode "${flags.permissionMode}" is not supported for ${command}`);
+    }
     if (flags.maxTurns !== undefined) {
       throw new Error("--max-turns is only supported for rescue");
     }
@@ -402,6 +405,9 @@ async function main() {
       }
     }
 
+    if (flags.readonly && flags.permissionMode !== undefined) {
+      throw new Error(`--permission-mode "${flags.permissionMode}" cannot be combined with --readonly`);
+    }
     const permissionMode = flags.readonly ? "plan" : flags.permissionMode || "acceptEdits";
     validatePermissionMode(permissionMode);
     const disallowedTools = flags.readonly ? ["Edit", "Write", "NotebookEdit"] : [];

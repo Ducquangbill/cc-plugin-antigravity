@@ -501,6 +501,26 @@ test("result without ID returns newer cancelled job over older completed job", (
     assert.match(latest.stdout, new RegExp(`Job: ${bgJob.id} \\(rescue\\) — cancelled`));
     const savedBg = JSON.parse(fs.readFileSync(path.join(stateDir, `${bgJob.id}.json`), "utf8"));
     assert.match(latest.stdout, new RegExp(`claude --resume ${savedBg.sessionId}`));
+
+    const olderBgStarted = path.join(tmp, "older-started.txt");
+    const olderBg = runCompanion(
+      ["rescue", "--background", "--json", "older bg"],
+      { ...env, FAKE_CLAUDE_DELAY_MS: "10000", FAKE_CLAUDE_STARTED_FILE: olderBgStarted },
+      tmp,
+    );
+    assert.equal(olderBg.status, 0, olderBg.stderr);
+    const olderBgJob = JSON.parse(olderBg.stdout);
+    assert.equal(waitForCondition(() => fs.existsSync(olderBgStarted), 5000, 25), true);
+
+    const newerCompleted = runCompanion(["rescue", "--json", "newer completed"], env, tmp);
+    assert.equal(newerCompleted.status, 0, newerCompleted.stderr);
+
+    const cancelOlder = runCompanion(["cancel", olderBgJob.id], env, tmp);
+    assert.equal(cancelOlder.status, 0, cancelOlder.stderr);
+
+    const latestAfterOlderCancel = runCompanion(["result"], env, tmp);
+    assert.equal(latestAfterOlderCancel.status, 0, latestAfterOlderCancel.stderr);
+    assert.match(latestAfterOlderCancel.stdout, new RegExp(`Job: ${olderBgJob.id} \\(rescue\\) — cancelled`));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -528,26 +548,29 @@ test("rescue rejects --fork-session without --resume or combined with --fresh", 
   }
 });
 
-test("bypassPermissions is rejected on review, adversarial-review, setup, and readonly rescue", () => {
+test("bypassPermissions is rejected on review, adversarial-review, setup, and readonly rescue even when allowlisted", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cc-plugin-bypass-global-"));
   const stateDir = path.join(tmp, "state");
   const fakeBin = createFakeClaude(tmp);
-  const env = {
-    CLAUDE_BIN: fakeBin,
-    CLAUDE_PLUGIN_STATE_DIR: stateDir,
-    CLAUDE_PLUGIN_ALLOW_BYPASS: "0",
-  };
 
   try {
-    for (const args of [
-      ["review", "--permission-mode", "bypassPermissions"],
-      ["adversarial-review", "--permission-mode", "bypassPermissions", "focus"],
-      ["setup", "--permission-mode", "bypassPermissions"],
-      ["rescue", "--readonly", "--permission-mode", "bypassPermissions", "task"],
-    ]) {
-      const res = runCompanion(args, env, tmp);
-      assert.notEqual(res.status, 0, `expected failure for ${args.join(" ")}`);
-      assert.match(res.stderr, /bypassPermissions/);
+    for (const allowBypass of ["0", "1"]) {
+      const env = {
+        CLAUDE_BIN: fakeBin,
+        CLAUDE_PLUGIN_STATE_DIR: stateDir,
+        CLAUDE_PLUGIN_ALLOW_BYPASS: allowBypass,
+      };
+      for (const args of [
+        ["review", "--permission-mode", "bypassPermissions"],
+        ["adversarial-review", "--permission-mode", "bypassPermissions", "focus"],
+        ["setup", "--permission-mode", "bypassPermissions"],
+        ["rescue", "--readonly", "--permission-mode", "bypassPermissions", "task"],
+      ]) {
+        const res = runCompanion(args, env, tmp);
+        assert.notEqual(res.status, 0, `expected failure for ${args.join(" ")} (allow=${allowBypass})`);
+        assert.match(res.stderr, /bypassPermissions/);
+        assert.doesNotMatch(res.stderr, /CLAUDE_PLUGIN_ALLOW_BYPASS=1/);
+      }
     }
     const entries = fs.existsSync(stateDir) ? fs.readdirSync(stateDir) : [];
     assert.deepEqual(entries, []);
